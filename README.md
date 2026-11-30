@@ -26,6 +26,7 @@ make            # 默认构建当前环境的 ./mihomoctl
 make linux      # dist/mihomoctl-linux-amd64
 make windows    # dist/mihomoctl-windows-amd64.exe
 make all        # 两个交叉编译目标
+make clean      # 清理二进制与 dist/
 VERSION=1.2.3 make all   # 注入版本号（go ldflags）
 ```
 
@@ -58,6 +59,8 @@ mihomoctl 不管理 mihomo 的 service 文件。`config apply` 会先确认启�
 
 ## 命令
 
+`mihomoctl -h` 输出完整命令树（含嵌套子命令、参数与说明）；子命令 `-h` 保持各自帮助。
+
 ### 交互式切换节点
 
 ```bash
@@ -65,6 +68,7 @@ mihomoctl group
 ```
 
 列出策略组 → 选组 → 列出节点和延迟 → 选节点 → 切换。
+
 - `↑↓/jk` 导航
 - 数字键直接跳转
 - `Tab` 切换过滤/全部
@@ -97,7 +101,7 @@ mihomoctl connection list          # 交互式连接页面
 ### 快捷切换
 
 ```bash
-mihomoctl switch "🚀 自动选择" "🇯🇵 日本"
+mihomoctl switch "<policy A>" "<policy B>"
 ```
 
 ### 运行状态
