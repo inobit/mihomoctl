@@ -55,7 +55,7 @@ mihomoctl 不管理 mihomo 的 service 文件。`config apply` 会先确认启�
 ### 交互式切换节点
 
 ```bash
-mihomoctl
+mihomoctl group
 ```
 
 列出策略组 → 选组 → 列出节点和延迟 → 选节点 → 切换。
@@ -97,7 +97,8 @@ mihomoctl switch "🚀 自动选择" "🇯🇵 日本"
 ### 运行状态
 
 ```bash
-mihomoctl status
+mihomoctl                         # 无参数即显示完整运行状态
+mihomoctl status                  # 同上
 ```
 
 ### 日志
@@ -107,6 +108,10 @@ mihomoctl log                   # info 级别
 mihomoctl log -l debug          # debug 级别
 mihomoctl log -l error          # 仅错误
 ```
+
+交互式终端下进入日志页：`/` 输入搜索词，空格分隔多个词做 AND 过滤，匹配时间/级别/消息所有列；
+输入时实时过滤，`Enter` 退出输入但保留结果，`Esc` 撤销搜索；无搜索时 `Esc`/`q` 退出。
+`↑↓/jk` 浏览、`G` 跟随最新。输出被重定向时仍按行流式打印。
 
 ### 规则
 

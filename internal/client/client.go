@@ -279,7 +279,7 @@ func (c *Client) GetRules() ([]model.RuleItem, error) {
 	return result.Rules, nil
 }
 
-func (c *Client) StreamLogs(ctx context.Context, level string, out io.Writer) error {
+func (c *Client) openLogStream(ctx context.Context, level string) (*http.Response, error) {
 	path := "/logs"
 	if level != "" {
 		path += "?level=" + level
@@ -287,7 +287,7 @@ func (c *Client) StreamLogs(ctx context.Context, level string, out io.Writer) er
 
 	req, err := http.NewRequestWithContext(ctx, "GET", c.BaseURL+path, nil)
 	if err != nil {
-		return fmt.Errorf("create request: %w", err)
+		return nil, fmt.Errorf("create request: %w", err)
 	}
 	if c.Secret != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Secret)
@@ -295,16 +295,30 @@ func (c *Client) StreamLogs(ctx context.Context, level string, out io.Writer) er
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
+		return nil, fmt.Errorf("request failed: %w", err)
+	}
+	if resp.StatusCode >= 400 {
+		defer resp.Body.Close()
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("API error (%d): %s", resp.StatusCode, strings.TrimSpace(string(errBody)))
+	}
+	return resp, nil
+}
+
+func newLogScanner(r io.Reader) *bufio.Scanner {
+	s := bufio.NewScanner(r)
+	s.Buffer(make([]byte, 64*1024), 1<<20)
+	return s
+}
+
+func (c *Client) StreamLogs(ctx context.Context, level string, out io.Writer) error {
+	resp, err := c.openLogStream(ctx, level)
+	if err != nil {
+		return err
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode >= 400 {
-		errBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("API error (%d): %s", resp.StatusCode, strings.TrimSpace(string(errBody)))
-	}
-
-	scanner := bufio.NewScanner(resp.Body)
+	scanner := newLogScanner(resp.Body)
 	for scanner.Scan() {
 		select {
 		case <-ctx.Done():
@@ -319,6 +333,33 @@ func (c *Client) StreamLogs(ctx context.Context, level string, out io.Writer) er
 			continue
 		}
 		fmt.Fprintf(out, "%s\n", formatLogLine(logLine))
+	}
+	return scanner.Err()
+}
+
+// StreamLogEntries 将日志逐条交给 onLine，供 TUI 直接消费结构化字段。
+// 非 JSON 行按原文作为 payload 交给回调。
+func (c *Client) StreamLogEntries(ctx context.Context, level string, onLine func(model.LogLine)) error {
+	resp, err := c.openLogStream(ctx, level)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	scanner := newLogScanner(resp.Body)
+	for scanner.Scan() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
+		var line model.LogLine
+		if err := json.Unmarshal(scanner.Bytes(), &line); err != nil {
+			onLine(model.LogLine{Payload: scanner.Text()})
+			continue
+		}
+		onLine(line)
 	}
 	return scanner.Err()
 }
