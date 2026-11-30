@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/inobit/mihomoctl/internal/model"
+	"github.com/inobit/mihomoctl/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -26,7 +27,7 @@ var tunCmd = &cobra.Command{
 		if len(args) == 0 || strings.EqualFold(args[0], "status") {
 			cfg, err := c.GetConfig()
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "获取配置失败: %v\n", err)
+				ui.Error("获取配置失败: %v", err)
 				os.Exit(1)
 			}
 			printTunStatus(cfg.Tun)
@@ -40,26 +41,26 @@ var tunCmd = &cobra.Command{
 		case "off":
 			enable = false
 		default:
-			fmt.Fprintf(os.Stderr, "无效参数: %s (可选: on, off, status)\n", args[0])
+			ui.Error("无效参数: %s (可选: on, off, status)", args[0])
 			os.Exit(1)
 		}
 
 		if err := c.PatchConfig(map[string]any{"tun": map[string]any{"enable": enable}}); err != nil {
-			fmt.Fprintf(os.Stderr, "切换 TUN 失败: %v\n", err)
+			ui.Error("切换 TUN 失败: %v", err)
 			os.Exit(1)
 		}
 
 		if enable {
-			fmt.Println("✓ TUN ON")
+			ui.OK("TUN ON")
 		} else {
-			fmt.Println("✓ TUN OFF")
+			ui.OK("TUN OFF")
 		}
 	},
 }
 
 func printTunStatus(tun *model.TunConfig) {
 	if tun == nil {
-		fmt.Println("TUN: 未知（控制器未返回 tun 配置）")
+		ui.Warn("控制器未返回 tun 配置，状态未知")
 		return
 	}
 

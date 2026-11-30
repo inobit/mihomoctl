@@ -171,6 +171,7 @@ mihomoctl config rollback [备份文件] [--payload-only]
 
 ## 注意事项
 
+- 提示信息统一为 `INFO:` / `WARN:` / `ERROR:`，成功结果用 `✓`；表格与配置正文不加前缀；TTY 下 header 着色，`NO_COLOR=1` 可关闭
 - 所有运行时修改（`mode set`、`switch`、`tun on/off`）均为临时修改，不会写入 mihomo 的配置文件，重启后恢复
 - `reload` 会读取配置文件并应用（进程内热重载），会重建代理/规则/TUN，已有连接会断
 - 测速默认使用 `https://www.gstatic.com/generate_204`，超时 5000ms

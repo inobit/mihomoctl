@@ -10,6 +10,7 @@ import (
 	"github.com/inobit/mihomoctl/internal/client"
 	"github.com/inobit/mihomoctl/internal/interact"
 	"github.com/inobit/mihomoctl/internal/model"
+	"github.com/inobit/mihomoctl/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -47,12 +48,12 @@ var providerListCmd = &cobra.Command{
 		c := newClient()
 		providers, err := getProviders(c, kind)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "获取 providers 失败: %v\n", err)
+			ui.Error("获取 providers 失败: %v", err)
 			os.Exit(1)
 		}
 
 		if len(providers) == 0 {
-			fmt.Println("无 provider")
+			ui.Info("无 provider")
 			return
 		}
 
@@ -90,7 +91,7 @@ var providerUpdateCmd = &cobra.Command{
 			os.Exit(1)
 		}
 		if allFlag, _ := cmd.Flags().GetBool("all"); allFlag && len(args) > 0 {
-			fmt.Fprintln(os.Stderr, "错误: --all 与指定名称不能同时使用")
+			ui.Error("--all 与指定名称不能同时使用")
 			os.Exit(1)
 		}
 		// 不指定名字就是全量，--all 只是显式写法
@@ -99,7 +100,7 @@ var providerUpdateCmd = &cobra.Command{
 		c := newClient()
 		providers, err := getProviders(c, kind)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "获取 providers 失败: %v\n", err)
+			ui.Error("获取 providers 失败: %v", err)
 			os.Exit(1)
 		}
 
@@ -118,8 +119,8 @@ var providerUpdateCmd = &cobra.Command{
 
 		name := args[0]
 		if _, ok := providers[name]; !ok {
-			fmt.Fprintf(os.Stderr, "未找到%s: %s\n", kind.label(), name)
-			fmt.Fprintf(os.Stderr, "可选: %v\n", sortedKeys(providers))
+			ui.Error("未找到%s: %s", kind.label(), name)
+			ui.Info("可选: %v", sortedKeys(providers))
 			os.Exit(1)
 		}
 		if interact.RunTasks([]interact.Task{newProviderUpdateTask(c, kind, name)}, interact.ProgressOptions{Hint: providerUpdateHint}).Failed() > 0 {
@@ -147,7 +148,7 @@ func providerKindFromFlags(cmd *cobra.Command) (providerKind, error) {
 	proxy, _ := cmd.Flags().GetBool("proxy")
 	rule, _ := cmd.Flags().GetBool("rule")
 	if proxy && rule {
-		return providerProxy, errors.New("错误: --proxy 与 --rule 不能同时使用")
+		return providerProxy, errors.New("--proxy 与 --rule 不能同时使用")
 	}
 	if rule {
 		return providerRule, nil

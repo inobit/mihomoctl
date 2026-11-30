@@ -9,6 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/inobit/mihomoctl/internal/ui"
 	"golang.org/x/term"
 )
 
@@ -242,7 +243,7 @@ func RunTasks(tasks []Task, opts ProgressOptions) ProgressResult {
 		m := NewProgressModel(tasks, opts)
 		final, err := tea.NewProgram(m).Run()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "进度界面异常: %v\n", err)
+			ui.Error("进度界面异常: %v", err)
 			return ProgressResult{Results: labelsOf(tasks, nil)}
 		}
 		outcomes = final.(*ProgressModel).outcomes()
@@ -287,10 +288,10 @@ func runTasksPlain(tasks []Task, opts ProgressOptions) []taskOutcome {
 
 		outcomes = append(outcomes, o)
 		if o.err != nil {
-			fmt.Fprintf(os.Stderr, "✗ %s: %v\n", tasks[o.index].Label, o.err)
+			ui.Error("%s: %v", tasks[o.index].Label, o.err)
 			return
 		}
-		fmt.Printf("✓ %s %s\n", tasks[o.index].Label, o.elapsed.Round(time.Millisecond).String())
+		ui.OK("%s %s", tasks[o.index].Label, o.elapsed.Round(time.Millisecond).String())
 	})
 
 	succeeded := 0
@@ -299,7 +300,7 @@ func runTasksPlain(tasks []Task, opts ProgressOptions) []taskOutcome {
 			succeeded++
 		}
 	}
-	fmt.Printf("共 %d 个：成功 %d 个，失败 %d 个\n", len(outcomes), succeeded, len(outcomes)-succeeded)
+	ui.Info("共 %d 个：成功 %d 个，失败 %d 个", len(outcomes), succeeded, len(outcomes)-succeeded)
 
 	if opts.Hint != "" && succeeded > 0 {
 		fmt.Printf("%s\n", opts.Hint)

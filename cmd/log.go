@@ -2,13 +2,13 @@ package cmd
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"github.com/inobit/mihomoctl/internal/interact"
+	"github.com/inobit/mihomoctl/internal/ui"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -22,7 +22,7 @@ var logCmd = &cobra.Command{
 		level, _ := cmd.Flags().GetString("level")
 		validLevels := map[string]bool{"info": true, "warning": true, "error": true, "debug": true}
 		if level != "" && !validLevels[level] {
-			fmt.Fprintf(os.Stderr, "错误: 无效的日志级别 %s，可选: info, warning, error, debug\n", level)
+			ui.Error("无效的日志级别 %s，可选: info, warning, error, debug", level)
 			os.Exit(1)
 		}
 
@@ -32,7 +32,7 @@ var logCmd = &cobra.Command{
 
 		if term.IsTerminal(int(os.Stdout.Fd())) {
 			if err := interact.LogViewer(c, level); err != nil {
-				fmt.Fprintf(os.Stderr, "错误: %v\n", err)
+				ui.Error("%v", err)
 				os.Exit(1)
 			}
 			return
@@ -47,12 +47,12 @@ var logCmd = &cobra.Command{
 			cancel()
 		}()
 
-		fmt.Fprintf(os.Stderr, "正在连接 %s/logs?level=%s ...\n", c.BaseURL, level)
+		ui.Info("正在连接 %s/logs?level=%s ...", c.BaseURL, level)
 		if err := c.StreamLogs(ctx, level, os.Stdout); err != nil {
 			if ctx.Err() != nil {
 				return // 用户中断
 			}
-			fmt.Fprintf(os.Stderr, "错误: %v\n", err)
+			ui.Error("%v", err)
 			os.Exit(1)
 		}
 	},

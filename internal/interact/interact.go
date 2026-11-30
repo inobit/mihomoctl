@@ -8,6 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/inobit/mihomoctl/internal/client"
 	"github.com/inobit/mihomoctl/internal/model"
+	"github.com/inobit/mihomoctl/internal/ui"
 )
 
 func Run(c *client.Client) error {
@@ -143,7 +144,7 @@ func runNodeSelect(c *client.Client, group model.GroupInfo, allGroups []model.Gr
 
 	node := info.All[sm.selected]
 	if node == info.Now {
-		fmt.Printf("✓ 已选中 %s [未变更]\n", node)
+		ui.OK("已选中 %s [未变更]", node)
 		return nil
 	}
 
@@ -151,7 +152,7 @@ func runNodeSelect(c *client.Client, group model.GroupInfo, allGroups []model.Gr
 		return fmt.Errorf("切换节点失败: %w", err)
 	}
 
-	fmt.Printf("✓ 已切换 %s → %s\n", group.Name, node)
+	ui.OK("已切换 %s → %s", group.Name, node)
 	return nil
 }
 
@@ -211,6 +212,6 @@ func ModeSelect(c *client.Client) error {
 		return fmt.Errorf("切换模式失败: %w", err)
 	}
 
-	fmt.Printf("✓ 已切换到 %s 模式\n", mode)
+	ui.OK("已切换到 %s 模式", mode)
 	return nil
 }

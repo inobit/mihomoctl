@@ -1,10 +1,10 @@
 package cmd
 
 import (
-	"fmt"
 	"os"
 
 	"github.com/inobit/mihomoctl/internal/interact"
+	"github.com/inobit/mihomoctl/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -16,7 +16,7 @@ var groupCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		c := newClient()
 		if err := interact.Run(c); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			ui.Error("%v", err)
 			os.Exit(1)
 		}
 	},

@@ -1,9 +1,9 @@
 package cmd
 
 import (
-	"fmt"
 	"os"
 
+	"github.com/inobit/mihomoctl/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -18,10 +18,10 @@ var dnsFlushCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		c := newClient()
 		if err := c.FlushDNS(); err != nil {
-			fmt.Fprintf(os.Stderr, "清除 DNS 缓存失败: %v\n", err)
+			ui.Error("清除 DNS 缓存失败: %v", err)
 			os.Exit(1)
 		}
-		fmt.Println("✓ DNS 缓存已清除")
+		ui.OK("DNS 缓存已清除")
 	},
 }
 

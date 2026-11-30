@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/inobit/mihomoctl/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -19,12 +20,12 @@ var ruleListCmd = &cobra.Command{
 		c := newClient()
 		rules, err := c.GetRules()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "获取规则失败: %v\n", err)
+			ui.Error("获取规则失败: %v", err)
 			os.Exit(1)
 		}
 
 		if len(rules) == 0 {
-			fmt.Println("无规则")
+			ui.Info("无规则")
 			return
 		}
 

@@ -1,9 +1,9 @@
 package cmd
 
 import (
-	"fmt"
 	"os"
 
+	"github.com/inobit/mihomoctl/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -24,14 +24,14 @@ var reloadCmd = &cobra.Command{
 		force, _ := cmd.Flags().GetBool("force")
 
 		if err := c.ReloadConfig(path, force); err != nil {
-			fmt.Fprintf(os.Stderr, "重载配置失败: %v\n", err)
+			ui.Error("重载配置失败: %v", err)
 			os.Exit(1)
 		}
 
 		if path != "" {
-			fmt.Printf("✓ 已重载配置: %s\n", path)
+			ui.OK("已重载配置: %s", path)
 		} else {
-			fmt.Println("✓ 已重载默认配置文件")
+			ui.OK("已重载默认配置文件")
 		}
 	},
 }

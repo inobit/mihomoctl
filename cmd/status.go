@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/inobit/mihomoctl/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -20,25 +21,25 @@ func runStatus(cmd *cobra.Command, args []string) {
 
 	cfg, err := c.GetConfig()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "获取配置失败: %v\n", err)
+		ui.Error("获取配置失败: %v", err)
 		os.Exit(1)
 	}
 
 	traffic, err := c.GetTraffic()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "获取流量失败: %v\n", err)
+		ui.Error("获取流量失败: %v", err)
 		os.Exit(1)
 	}
 
 	mem, err := c.GetMemory()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "获取内存失败: %v\n", err)
+		ui.Error("获取内存失败: %v", err)
 		os.Exit(1)
 	}
 
 	conns, err := c.GetConnections()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "获取连接失败: %v\n", err)
+		ui.Error("获取连接失败: %v", err)
 		os.Exit(1)
 	}
 

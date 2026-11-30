@@ -1,11 +1,11 @@
 package cmd
 
 import (
-	"fmt"
 	"os"
 
-	"github.com/spf13/cobra"
 	"github.com/inobit/mihomoctl/internal/interact"
+	"github.com/inobit/mihomoctl/internal/ui"
+	"github.com/spf13/cobra"
 )
 
 var switchCmd = &cobra.Command{
@@ -19,10 +19,10 @@ var switchCmd = &cobra.Command{
 
 		c := newClient()
 		if err := c.SwitchProxy(group, node); err != nil {
-			fmt.Fprintf(os.Stderr, "切换失败: %v\n", err)
+			ui.Error("切换失败: %v", err)
 			os.Exit(1)
 		}
-		fmt.Printf("✓ 已切换 %s → %s\n", group, node)
+		ui.OK("已切换 %s → %s", group, node)
 	},
 }
 
@@ -45,7 +45,7 @@ var connectionListCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		c := newClient()
 		if err := interact.ConnectionList(c); err != nil {
-			fmt.Fprintf(os.Stderr, "错误: %v\n", err)
+			ui.Error("%v", err)
 			os.Exit(1)
 		}
 	},

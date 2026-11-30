@@ -5,10 +5,12 @@ import (
 	"os"
 	"strings"
 
+	"github.com/inobit/mihomoctl/internal/client"
+	"github.com/inobit/mihomoctl/internal/configctl"
+	"github.com/inobit/mihomoctl/internal/interact"
+	"github.com/inobit/mihomoctl/internal/ui"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
-	"github.com/inobit/mihomoctl/internal/client"
-	"github.com/inobit/mihomoctl/internal/interact"
 )
 
 var validModes = map[string]bool{"rule": true, "global": true, "direct": true}
@@ -21,7 +23,7 @@ var modeCmd = &cobra.Command{
 		c := newClient()
 		cfg, err := c.GetConfig()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "获取配置失败: %v\n", err)
+			ui.Error("获取配置失败: %v", err)
 			os.Exit(1)
 		}
 		fmt.Printf("Mode: %s\n", cfg.Mode)
@@ -41,7 +43,7 @@ var modeSetCmd = &cobra.Command{
 
 		if len(args) == 0 {
 			if err := interact.ModeSelect(c); err != nil {
-				fmt.Fprintln(os.Stderr, err)
+				ui.Error("%v", err)
 				os.Exit(1)
 			}
 			return
@@ -49,15 +51,15 @@ var modeSetCmd = &cobra.Command{
 
 		mode := strings.ToLower(args[0])
 		if !validModes[mode] {
-			fmt.Fprintf(os.Stderr, "无效模式: %s (可选: rule, global, direct)\n", args[0])
+			ui.Error("无效模式: %s (可选: rule, global, direct)", args[0])
 			os.Exit(1)
 		}
 
 		if err := c.PatchConfig(map[string]any{"mode": mode}); err != nil {
-			fmt.Fprintf(os.Stderr, "切换模式失败: %v\n", err)
+			ui.Error("切换模式失败: %v", err)
 			os.Exit(1)
 		}
-		fmt.Printf("✓ 已切换到 %s 模式\n", mode)
+		ui.OK("已切换到 %s 模式", mode)
 	},
 }
 
@@ -71,7 +73,11 @@ func newClient() *client.Client {
 	secret := viper.GetString("secret")
 
 	if server == "" {
-		fmt.Fprintln(os.Stderr, "错误: 未配置 server，请先运行 mihomoctl config set")
+		if _, err := os.Stat(configctl.LocalPath()); os.IsNotExist(err) {
+			ui.Error("未找到 %s，请先运行 mihomoctl config init，或设置 MIHOMO_SERVER", configctl.LocalPath())
+		} else {
+			ui.Error("未配置 server，请先运行 mihomoctl config set --server <地址>，或设置 MIHOMO_SERVER")
+		}
 		os.Exit(1)
 	}
 

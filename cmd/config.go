@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/inobit/mihomoctl/internal/configctl"
+	"github.com/inobit/mihomoctl/internal/ui"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"golang.org/x/term"
@@ -18,11 +19,11 @@ var configInitCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		force, _ := cmd.Flags().GetBool("force")
 		if err := configctl.Init(force); err != nil {
-			fmt.Fprintf(os.Stderr, "错误: %v\n", err)
+			ui.Error("%v", err)
 			os.Exit(1)
 		}
-		fmt.Printf("✓ 已生成 %s\n", configctl.LocalPath())
-		fmt.Println("  下一步: mihomoctl config set --remote <订阅地址>（可选），然后 mihomoctl config apply")
+		ui.OK("已生成 %s", configctl.LocalPath())
+		ui.Info("下一步: mihomoctl config set --remote <订阅地址>（可选），然后 mihomoctl config apply")
 	},
 }
 
@@ -37,31 +38,31 @@ var configSetCmd = &cobra.Command{
 		changed := cmd.Flags().Changed("server") || cmd.Flags().Changed("secret") || (remote != nil && remote.Changed)
 
 		if !changed {
-			fmt.Fprintln(os.Stderr, "错误: 请至少指定 --server、--secret 或 --remote")
+			ui.Error("请至少指定 --server、--secret 或 --remote")
 			os.Exit(1)
 		}
 		if remote != nil && remote.Changed && remote.Value.String() == "" {
-			fmt.Fprintln(os.Stderr, "错误: --remote 不能为空")
+			ui.Error("--remote 不能为空")
 			os.Exit(1)
 		}
 
 		l, err := configctl.LoadLocal()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "错误: %v\n", err)
+			ui.Error("%v", err)
 			os.Exit(1)
 		}
 		if l == nil || !l.Exists {
-			fmt.Fprintf(os.Stderr, "错误: 未找到 %s，请先运行 mihomoctl config init\n", configctl.LocalPath())
+			ui.Error("未找到 %s，请先运行 mihomoctl config init", configctl.LocalPath())
 			os.Exit(1)
 		}
 
 		if cmd.Flags().Changed("server") {
 			if server == "" {
-				fmt.Fprintln(os.Stderr, "错误: --server 不能为空")
+				ui.Error("--server 不能为空")
 				os.Exit(1)
 			}
 			if err := l.SetServer(server); err != nil {
-				fmt.Fprintf(os.Stderr, "错误: %v\n", err)
+				ui.Error("%v", err)
 				os.Exit(1)
 			}
 		}
@@ -70,24 +71,25 @@ var configSetCmd = &cobra.Command{
 				fmt.Print("输入 API 密钥: ")
 				password, err := term.ReadPassword(int(os.Stdin.Fd()))
 				if err != nil {
-					fmt.Fprintf(os.Stderr, "\n读取密钥失败: %v\n", err)
+					fmt.Println()
+					ui.Error("读取密钥失败: %v", err)
 					os.Exit(1)
 				}
 				fmt.Println()
 				secret = string(password)
 			}
 			if err := l.SetSecret(secret); err != nil {
-				fmt.Fprintf(os.Stderr, "错误: %v\n", err)
+				ui.Error("%v", err)
 				os.Exit(1)
 			}
 		}
 		if remote != nil && remote.Changed {
 			if err := l.SetRemote(remote.Value.String()); err != nil {
-				fmt.Fprintf(os.Stderr, "错误: %v\n", err)
+				ui.Error("%v", err)
 				os.Exit(1)
 			}
 		}
-		fmt.Printf("✓ 配置已保存到 %s\n", configctl.LocalPath())
+		ui.OK("配置已保存到 %s", configctl.LocalPath())
 	},
 }
 
@@ -98,12 +100,12 @@ var configShowCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		data, err := os.ReadFile(configctl.RuntimePath())
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "错误: 读取 %s 失败（先运行 mihomoctl config apply）: %v\n", configctl.RuntimePath(), err)
+			ui.Error("读取 %s 失败（先运行 mihomoctl config apply）: %v", configctl.RuntimePath(), err)
 			os.Exit(1)
 		}
 		masked, err := configctl.MaskSecret(data)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "错误: %v\n", err)
+			ui.Error("%v", err)
 			os.Exit(1)
 		}
 		fmt.Printf("# runtime: %s\n", configctl.RuntimePath())
@@ -117,7 +119,7 @@ var configApplyCmd = &cobra.Command{
 	Long: `local + remote 合并生成 runtime 配置，经 mihomo -t 校验通过后写盘并通过 API 生效。
 要求 mihomo 的启动配置指向 runtime.yaml；否则默认直接报错，不下载也不合并。
 --payload-only 表示明确接受只对当前进程生效，跳过启动配置检查。
-未配置 remote 时只用 local（会提示 warning）；两者都没有则报错。校验失败只报错，不改变任何配置。`,
+未配置 remote 时只用 local（会给出 WARN）；两者都没有则报错。校验失败只报错，不改变任何配置。`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		remote, _ := cmd.Flags().GetString("remote")
@@ -131,15 +133,15 @@ var configApplyCmd = &cobra.Command{
 			AllowPayloadOnly: payloadOnly,
 		})
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "装配配置失败: %v\n", err)
+			ui.Error("装配配置失败: %v", err)
 			os.Exit(1)
 		}
 		for _, w := range res.Warnings {
-			fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+			ui.Warn("%s", w)
 		}
-		fmt.Printf("✓ 已生成并生效: %s (来源: %s)\n", res.Runtime, res.Source)
+		ui.OK("已生成并生效: %s (来源: %s)", res.Runtime, res.Source)
 		if res.Backup != "" {
-			fmt.Printf("  上一版备份: %s\n", res.Backup)
+			ui.Info("上一版备份: %s", res.Backup)
 		}
 	},
 }
@@ -162,10 +164,10 @@ var configRollbackCmd = &cobra.Command{
 			AllowPayloadOnly: payloadOnly,
 		})
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "回滚失败: %v\n", err)
+			ui.Error("回滚失败: %v", err)
 			os.Exit(1)
 		}
-		fmt.Printf("✓ 已回滚 %s 并生效\n", configctl.RuntimePath())
+		ui.OK("已回滚 %s 并生效", configctl.RuntimePath())
 	},
 }
 
