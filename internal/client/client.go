@@ -162,6 +162,21 @@ func (c *Client) ReloadConfig(path string, force bool) error {
 	return nil
 }
 
+// ReloadWithPayload PUT /configs 直接用完整 YAML 配置生效，无需 mihomo 读取本地文件。
+// mihomo 会先解析配置，解析失败返回 400 且不应用。
+func (c *Client) ReloadWithPayload(payload string, force bool) error {
+	p := "/configs"
+	if force {
+		p += "?force=true"
+	}
+	resp, err := c.doRequest("PUT", p, model.ConfigReloadRequest{Payload: payload})
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	return nil
+}
+
 // PatchConfig 局部更新运行配置，未提交的字段保持当前值
 func (c *Client) PatchConfig(patch map[string]any) error {
 	resp, err := c.doRequest("PATCH", "/configs", patch)

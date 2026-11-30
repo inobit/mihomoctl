@@ -28,12 +28,27 @@ go build -o mihomoctl .
 ## 配置
 
 ```bash
-mihomoctl config set --server 127.0.0.1:9090 --secret your-secret
+mihomoctl config init                          # 生成最小 local.yaml（含随机 secret）
+mihomoctl config set --remote <订阅地址>       # 可选；不设置时 apply 只用 local
+mihomoctl config apply                         # local + remote 合并、校验、写 runtime 并生效
 ```
 
-配置文件遵循 XDG 规范，保存在 `$XDG_CONFIG_HOME/mihomoctl/config.yaml`（默认 `~/.config/mihomoctl/config.yaml`）。
+local 配置保存在 `$XDG_CONFIG_HOME/mihomoctl/local.yaml`（默认 `~/.config/mihomoctl/local.yaml`，0600），
+装配后的配置在同目录的 `runtime.yaml`。`local.yaml` 中的 `x-mihomoctl` 段只供 mihomoctl 使用，合并时剥离。
 
-也可通过环境变量覆盖：`MIHOMO_SERVER` / `MIHOMO_SECRET`。
+`config apply` 用 mihomo 自带的 `mihomo -t` 校验候选配置，校验失败只报错、不改文件也不 reload；
+生效后健康检查失败会自动回滚上一版 runtime（备份保留最近 5 份）。
+
+环境变量覆盖：`MIHOMO_SERVER` / `MIHOMO_SECRET` / `MIHOMO_REMOTE` / `MIHOMO_BINARY` / `MIHOMO_HOME` / `MIHOMO_STARTUP_CONFIG`。
+
+启动时让 mihomo 读取装配结果：
+
+```bash
+sudo ln -sfn ~/.config/mihomoctl/runtime.yaml /etc/mihomo/config.yaml
+```
+
+mihomoctl 不管理 mihomo 的 service 文件。`config apply` 会先确认启动配置指向 `runtime.yaml`：
+不指向则直接报错，**不下载、不合并、不写盘**；如果只想改当前进程，显式加 `--payload-only`（重启后失效）。
 
 ## 命令
 
@@ -129,6 +144,7 @@ mihomoctl reload --force                # 同时重建全部入站监听
 ```
 
 进程内热重载，不重启 mihomo；但会重建代理/规则/Provider 与 TUN，已有连接会断。
+`reload` 只做重载，不重新生成配置；重新装配请用 `mihomoctl config apply`。
 
 ### TUN
 
@@ -141,8 +157,11 @@ mihomoctl tun off               # 关闭 TUN
 ### 配置管理
 
 ```bash
-mihomoctl config set -s 127.0.0.1:9090 --secret xxx
-mihomoctl config show
+mihomoctl config init [--force]             # 生成最小 local.yaml
+mihomoctl config set --remote <url>        # 也支持 --server / --secret（-p 交互式输入）
+mihomoctl config show                       # 展示当前 runtime.yaml（secret 脱敏）
+mihomoctl config apply [--remote <url>] [--force] [--payload-only]
+mihomoctl config rollback [备份文件] [--payload-only]
 ```
 
 ## 注意事项

@@ -68,9 +68,11 @@ type TunConfig struct {
 	AutoDetectInterface bool   `json:"auto-detect-interface,omitempty"`
 }
 
-// ConfigReloadRequest PUT /configs 请求体；path 为空时由 mihomo 使用启动时指定的配置文件
+// ConfigReloadRequest PUT /configs 请求体；path 与 payload 二选一，
+// path 为空时由 mihomo 使用启动时指定的配置文件，payload 为完整 YAML 配置。
 type ConfigReloadRequest struct {
-	Path string `json:"path,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Payload string `json:"payload,omitempty"`
 }
 
 // TrafficInfo GET /traffic 返回

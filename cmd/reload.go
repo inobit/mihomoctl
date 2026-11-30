@@ -10,11 +10,12 @@ import (
 var reloadCmd = &cobra.Command{
 	Use:   "reload",
 	Short: "重新加载 Mihomo 配置",
-	Long: `重新加载 Mihomo 配置（PUT /configs），进程内热重载，不重启 mihomo:
+	Long: `重新加载 Mihomo 当前配置文件（PUT /configs），进程内热重载，不重启 mihomo：
   -f, --file <path>  指定配置文件（mihomo 所在主机上的绝对路径）；不指定则由 mihomo
                      使用启动时记录的配置文件
       --force        除代理/规则外还重建全部入站监听（含 allow-lan、bind-address、
-                     各入站端口）；不指定则保留现有监听设置`,
+                     各入站端口）；不指定则保留现有监听设置
+此命令只做 reload；重新生成 runtime 配置请用 mihomoctl config apply。`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		c := newClient()
