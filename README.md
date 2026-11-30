@@ -22,8 +22,14 @@ scoop install inosoft/mihomoctl
 ```bash
 git clone https://github.com/inobit/mihomoctl.git
 cd mihomoctl
-go build -o mihomoctl .
+make            # 默认构建当前环境的 ./mihomoctl
+make linux      # dist/mihomoctl-linux-amd64
+make windows    # dist/mihomoctl-windows-amd64.exe
+make all        # 两个交叉编译目标
+VERSION=1.2.3 make all   # 注入版本号（go ldflags）
 ```
+
+也可直接 `go build -o mihomoctl .`。
 
 ## 配置
 
