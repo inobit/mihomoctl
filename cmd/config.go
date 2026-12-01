@@ -1,8 +1,12 @@
 package cmd
 
 import (
+	"bufio"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/inobit/mihomoctl/internal/configctl"
 	"github.com/inobit/mihomoctl/internal/ui"
@@ -113,37 +117,184 @@ var configShowCmd = &cobra.Command{
 	},
 }
 
+var configLinkCmd = &cobra.Command{
+	Use:   "link",
+	Short: "让 mihomo 启动配置与 runtime.yaml 同步",
+	Long: `把 mihomo 实际读取的启动配置（如 /etc/mihomo/config.yaml）指向 runtime.yaml，
+使重启后依然使用 mihomoctl 装配出的配置。
+
+优先建软链；若平台不允许（Windows 需管理员/开发者模式，Linux 写 /etc 需 root），
+自动降级为把 runtime.yaml 内容复制到启动配置。会先确认 runtime.yaml 已存在。
+默认只打印将要执行的命令，加 --run 才真正写入。`,
+	Args: cobra.NoArgs,
+	Run: func(cmd *cobra.Command, args []string) {
+		run, _ := cmd.Flags().GetBool("run")
+		linkMode, _ := cmd.Flags().GetString("link-mode")
+
+		plan, err := configctl.PlanTakeover()
+		if err != nil {
+			ui.Error("%v", err)
+			os.Exit(1)
+		}
+		if plan.Kind == configctl.TakeoverAlready {
+			ui.OK("%s 已指向 %s", plan.Target, plan.Runtime)
+			return
+		}
+
+		if !run {
+			for _, line := range plan.Summary() {
+				ui.Info("%s", line)
+			}
+			ui.Info("执行以下命令完成同步（需相应权限）:")
+			fmt.Println("  mihomoctl config link --run")
+			fmt.Println("  " + plan.Command())
+			return
+		}
+
+		mode, err := plan.Execute(linkMode)
+		if err != nil {
+			var linkErr *configctl.LinkError
+			if errors.As(err, &linkErr) {
+				printLinkFailure(linkErr.Plan, "config link", linkMode)
+				os.Exit(1)
+			}
+			ui.Error("%v", err)
+			os.Exit(1)
+		}
+		ui.OK("%s 已同步到 %s（方式: %s）", plan.Target, plan.Runtime, takeoverLabel(mode))
+	},
+}
+
 var configApplyCmd = &cobra.Command{
 	Use:   "apply",
 	Short: "装配、校验并生效 runtime 配置",
 	Long: `local + remote 合并生成 runtime 配置，经 mihomo -t 校验通过后写盘并通过 API 生效。
-要求 mihomo 的启动配置指向 runtime.yaml；否则默认直接报错，不下载也不合并。
---payload-only 表示明确接受只对当前进程生效，跳过启动配置检查。
+
+首次执行会接管 mihomo 的启动配置（默认 /etc/mihomo/config.yaml）：提示确认后
+原地备份原文件，再建软链指向 runtime.yaml。软链需要权限（Linux 写 /etc 需 root，
+Windows 需管理员或开发者模式）；权限不足时不会静默降级，而是提示二选一：
+  1) 提权后重跑本命令（会用时间窗内已生成的 runtime，不重复下载）
+  2) 加 --link-mode copy，把 runtime 内容复制到原配置文件（保持原文件名）
+
+--max-age       时间窗（默认 10m）：窗口内复用已有 runtime，不重新下载订阅
+-f, --force     忽略时间窗，强制重新下载并重新装配
+--force-inbound 同时重建全部入站监听（PUT /configs?force=true）
+--payload-only  只对当前进程生效，不改动启动配置
+--link-mode     接管方式：auto（默认，仅软链）/ symlink / copy
 未配置 remote 时只用 local（会给出 WARN）；两者都没有则报错。校验失败只报错，不改变任何配置。`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		remote, _ := cmd.Flags().GetString("remote")
-		force, _ := cmd.Flags().GetBool("force")
+		refresh, _ := cmd.Flags().GetBool("force")
+		forceInbound, _ := cmd.Flags().GetBool("force-inbound")
 		payloadOnly, _ := cmd.Flags().GetBool("payload-only")
+		autoYes, _ := cmd.Flags().GetBool("yes")
+		linkMode, _ := cmd.Flags().GetString("link-mode")
+		maxAge, _ := cmd.Flags().GetDuration("max-age")
+
 		res, err := configctl.Apply(configctl.ApplyOptions{
-			Force:            force,
-			Remote:           remote,
-			Server:           viper.GetString("server"),
-			Secret:           viper.GetString("secret"),
-			AllowPayloadOnly: payloadOnly,
+			Force:        forceInbound,
+			Refresh:      refresh,
+			MaxAge:       maxAge,
+			Remote:       remote,
+			Server:       viper.GetString("server"),
+			Secret:       viper.GetString("secret"),
+			SkipTakeover: payloadOnly,
+			LinkMode:     linkMode,
+			Confirm:      confirmTakeover(autoYes),
 		})
+		if res != nil {
+			printApplyResult(res)
+		}
 		if err != nil {
+			var linkErr *configctl.LinkError
+			if errors.As(err, &linkErr) {
+				printLinkFailure(linkErr.Plan, "config apply", linkMode)
+				os.Exit(1)
+			}
 			ui.Error("装配配置失败: %v", err)
 			os.Exit(1)
 		}
-		for _, w := range res.Warnings {
-			ui.Warn("%s", w)
-		}
-		ui.OK("已生成并生效: %s (来源: %s)", res.Runtime, res.Source)
-		if res.Backup != "" {
-			ui.Info("上一版备份: %s", res.Backup)
-		}
 	},
+}
+
+// printApplyResult 输出装配结果（错误路径也要把已产生的告警与结果打完）。
+func printApplyResult(res *configctl.ApplyResult) {
+	for _, w := range res.Warnings {
+		ui.Warn("%s", w)
+	}
+	ui.OK("已生成并生效: %s (来源: %s)", res.Runtime, res.Source)
+	if res.Backup != "" {
+		ui.Info("上一版备份: %s", res.Backup)
+	}
+	if res.Takeover != "" {
+		ui.OK("启动配置已同步: %s → %s（方式: %s）", res.TakeoverPath, res.Runtime, takeoverLabel(res.Takeover))
+	}
+	if res.NextStep != "" {
+		ui.Info("%s", res.NextStep)
+	}
+}
+
+// printLinkFailure 在软链失败时给出两条出路：提权重跑或改用复制模式。
+// base 为等价的自命令（如 config apply / config link）。
+func printLinkFailure(plan *configctl.TakeoverPlan, base, mode string) {
+	ui.Error("接管 %s 失败：需要写入权限", plan.Target)
+	fmt.Println("  1) 提权重跑（复用时间窗内的 runtime，不重复下载）:")
+	fmt.Println("      " + sudoCommand(base))
+	if mode != "copy" {
+		fmt.Println("  2) 改用复制方式写入原配置文件（保持原文件名，需对目标文件有写权限）:")
+		fmt.Println("      mihomoctl " + base + " --link-mode copy")
+	}
+}
+
+// sudoCommand 生成提权命令：显式带上配置目录，避免 sudo 后 HOME 变化找不到配置。
+func sudoCommand(base string) string {
+	exe, err := os.Executable()
+	if err != nil {
+		exe = "mihomoctl"
+	}
+	extra := "--yes"
+	if strings.HasPrefix(base, "config link") {
+		extra = "--run"
+	}
+	return fmt.Sprintf("sudo env MIHOMOCTL_CONFIG_DIR=%s %s %s %s", configctl.ConfigDir(), exe, base, extra)
+}
+
+// confirmTakeover 返回接管确认回调；非交互终端下需要 --yes 才会自动同意。
+func confirmTakeover(autoYes bool) func(*configctl.TakeoverPlan) bool {
+	return func(plan *configctl.TakeoverPlan) bool {
+		fmt.Println()
+		ui.Info("首次接管 mihomo 启动配置：")
+		for _, line := range plan.Summary() {
+			fmt.Println("    " + line)
+		}
+		if autoYes {
+			ui.Info("--yes 已自动确认")
+			return true
+		}
+		if !term.IsTerminal(int(os.Stdin.Fd())) {
+			ui.Warn("非交互环境无法确认，本次跳过接管；需要接管请加 --yes，或只改当前进程用 --payload-only")
+			return false
+		}
+		fmt.Print("    继续? [y/N]: ")
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil {
+			return false
+		}
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "y", "yes":
+			return true
+		default:
+			return false
+		}
+	}
+}
+
+func takeoverLabel(mode string) string {
+	if mode == "copy" {
+		return "复制内容"
+	}
+	return "软链"
 }
 
 var configRollbackCmd = &cobra.Command{
@@ -158,10 +309,10 @@ var configRollbackCmd = &cobra.Command{
 		force, _ := cmd.Flags().GetBool("force")
 		payloadOnly, _ := cmd.Flags().GetBool("payload-only")
 		err := configctl.Rollback(file, configctl.ApplyOptions{
-			Force:            force,
-			Server:           viper.GetString("server"),
-			Secret:           viper.GetString("secret"),
-			AllowPayloadOnly: payloadOnly,
+			Force:        force,
+			Server:       viper.GetString("server"),
+			Secret:       viper.GetString("secret"),
+			SkipTakeover: payloadOnly,
 		})
 		if err != nil {
 			ui.Error("回滚失败: %v", err)
@@ -178,16 +329,23 @@ var configCmd = &cobra.Command{
 
 func init() {
 	configInitCmd.Flags().Bool("force", false, "覆盖已有 local.yaml")
+	configLinkCmd.Flags().Bool("run", false, "直接写入（需要 root 或目标目录可写）")
+	configLinkCmd.Flags().String("link-mode", "auto", "同步方式: auto|symlink|copy")
 	configSetCmd.Flags().String("remote", "", "远程配置订阅地址")
 	configApplyCmd.Flags().String("remote", "", "本次使用的订阅地址（覆盖 local.yaml）")
-	configApplyCmd.Flags().Bool("force", false, "同时重建全部入站监听")
-	configApplyCmd.Flags().Bool("payload-only", false, "跳过启动配置检查，只影响当前进程")
+	configApplyCmd.Flags().BoolP("force", "f", false, "强制重新下载订阅并重新装配（忽略时间窗）")
+	configApplyCmd.Flags().Bool("force-inbound", false, "同时重建全部入站监听")
+	configApplyCmd.Flags().Duration("max-age", 10*time.Minute, "时间窗内复用已有 runtime，0 表示每次都重新拉取")
+	configApplyCmd.Flags().Bool("payload-only", false, "只影响当前进程，不改动启动配置")
+	configApplyCmd.Flags().BoolP("yes", "y", false, "自动确认首次接管启动配置")
+	configApplyCmd.Flags().String("link-mode", "auto", "接管方式: auto|symlink|copy")
 	configRollbackCmd.Flags().Bool("force", false, "同时重建全部入站监听")
-	configRollbackCmd.Flags().Bool("payload-only", false, "跳过启动配置检查，只影响当前进程")
+	configRollbackCmd.Flags().Bool("payload-only", false, "只影响当前进程，不改动启动配置")
 
 	configCmd.AddCommand(configInitCmd)
 	configCmd.AddCommand(configSetCmd)
 	configCmd.AddCommand(configShowCmd)
+	configCmd.AddCommand(configLinkCmd)
 	configCmd.AddCommand(configApplyCmd)
 	configCmd.AddCommand(configRollbackCmd)
 	rootCmd.AddCommand(configCmd)

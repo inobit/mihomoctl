@@ -25,31 +25,34 @@ const (
 
 // ApplyOptions 允许用 flag/环境变量临时覆盖配置来源和 API 连接信息。
 type ApplyOptions struct {
-	Force            bool
-	Remote           string
-	Server           string
-	Secret           string
-	AllowPayloadOnly bool // 明确接受“只对当前进程生效”，跳过启动配置检查
+	Force        bool          // 同时重建全部入站监听（PUT /configs?force=true）
+	Refresh      bool          // 强制重新下载 remote、重兤装 runtime（忽略时间窗）
+	MaxAge       time.Duration // 时间窗内直接复用已有 runtime；<=0 表示禁用复用
+	Remote       string
+	Server       string
+	Secret       string
+	SkipTakeover bool                     // 只对当前进程生效，不改动 mihomo 启动配置
+	LinkMode     string                   // auto（默认，仅软链）/ symlink / copy
+	Confirm      func(*TakeoverPlan) bool // 首次接管时的交互确认；nil 表示不自动接管
 }
 
 // ApplyResult 描述本次装配结果，Warnings 需由调用方展示。
 type ApplyResult struct {
-	Source   string // local+remote / local / remote
-	Runtime  string
-	Backup   string
-	Warnings []string
+	Source       string // local+remote / local / remote
+	Runtime      string
+	Backup       string
+	Takeover     string // linked / copy / ""（未接管）
+	TakeoverPath string // 被接管的启动配置路径
+	NextStep     string // 需要用户手动做的下一步
+	Warnings     []string
 }
 
 // Apply 装配 runtime 配置、校验、落盘并通过 API 生效。
 // 校验失败时只返回错误，不写文件也不 reload；生效失败时尝试回滚上一版。
 func Apply(opts ApplyOptions) (*ApplyResult, error) {
 	res := &ApplyResult{Runtime: RuntimePath()}
-
-	if w := StartupConfigWarning(); w != "" {
-		if !opts.AllowPayloadOnly {
-			return nil, fmt.Errorf("mihomo 启动配置未由 mihomoctl 管理: %s；如只需对当前进程生效请加 --payload-only", w)
-		}
-		res.Warnings = append(res.Warnings, w+"（--payload-only：本次仅影响当前进程）")
+	if opts.LinkMode == "" {
+		opts.LinkMode = "auto"
 	}
 
 	l, err := LoadLocal()
@@ -77,28 +80,48 @@ func Apply(opts ApplyOptions) (*ApplyResult, error) {
 	}
 
 	var remoteBytes []byte
-	if remoteURL != "" {
-		remoteBytes, err = fetchRemote(remoteURL)
+	var merged []byte
+	var cached bool
+	if !opts.Refresh {
+		if meta, ok := reusableRuntime(remoteURL, opts.MaxAge); ok {
+			merged, err = os.ReadFile(RuntimePath())
+			if err != nil {
+				return nil, err
+			}
+			res.Source = meta.Source
+			cached = true
+		}
+	}
+
+	if !cached {
+		if remoteURL != "" {
+			remoteBytes, err = fetchRemote(remoteURL)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		switch {
+		case len(localBytes) > 0 && len(remoteBytes) > 0:
+			res.Source = "local+remote"
+		case len(localBytes) > 0:
+			res.Source = "local"
+		case len(remoteBytes) > 0:
+			res.Source = "remote"
+		default:
+			return nil, fmt.Errorf("既没有 local.yaml 也没有 remote 配置，无法生成 runtime")
+		}
+
+		merged, err = BuildRuntime(localBytes, remoteBytes)
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	switch {
-	case len(localBytes) > 0 && len(remoteBytes) > 0:
-		res.Source = "local+remote"
-	case len(localBytes) > 0:
-		res.Source = "local"
-	case len(remoteBytes) > 0:
-		res.Source = "remote"
-	default:
-		return nil, fmt.Errorf("既没有 local.yaml 也没有 remote 配置，无法生成 runtime")
+	if cached {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("复用 %s 内生成的 runtime（加 -f 强制重新拉取）", opts.MaxAge))
 	}
 
-	merged, err := BuildRuntime(localBytes, remoteBytes)
-	if err != nil {
-		return nil, err
-	}
 	server, secret, err := APIFromYAML(merged)
 	if err != nil {
 		return nil, err
@@ -124,6 +147,9 @@ func Apply(opts ApplyOptions) (*ApplyResult, error) {
 	if err := writeFileAtomic(RuntimePath(), merged, 0600); err != nil {
 		return nil, err
 	}
+	if !cached {
+		saveBuildMeta(buildMeta{BuiltAt: time.Now(), Source: res.Source, Remote: remoteURL})
+	}
 
 	c := newAPIClient(merged, opts)
 	if err := c.ReloadWithPayload(string(merged), opts.Force); err != nil {
@@ -138,14 +164,69 @@ func Apply(opts ApplyOptions) (*ApplyResult, error) {
 		}
 		return nil, fmt.Errorf("应用后健康检查失败，已回滚上一版配置: %w", err)
 	}
+
+	// 配置已生效后再接管启动配置：接管失败不影响当前进程，但会带着错误返回，
+	// 让用户决定提权重试或改用复制方式。
+	if err := takeover(res, opts); err != nil {
+		return res, err
+	}
 	return res, nil
+}
+
+// takeover 让 mihomo 的启动配置与 runtime.yaml 同步。
+// 已在同步状态时不询问；首次接管且会覆盖现有配置时才请求确认。
+func takeover(res *ApplyResult, opts ApplyOptions) error {
+	if opts.SkipTakeover {
+		if w := StartupConfigWarning(); w != "" {
+			res.Warnings = append(res.Warnings, w+"（--payload-only：本次仅影响当前进程）")
+			res.NextStep = "runtime.yaml 已生成并对当前进程生效；想让重启也生效请执行 mihomoctl config apply（不带 --payload-only）"
+		}
+		return nil
+	}
+
+	plan, err := PlanTakeover()
+	if err != nil {
+		res.Warnings = append(res.Warnings, err.Error())
+		return nil
+	}
+	if plan.Kind == TakeoverAlready {
+		return nil // 已在同步状态，不重复汇报
+	}
+	if !plan.NeedsConfirm() {
+		return execTakeover(res, plan, opts.LinkMode)
+	}
+
+	if opts.Confirm == nil || !opts.Confirm(plan) {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s 未接管（已拒绝），本次只对当前进程生效，重启后会失效", plan.Target))
+		res.NextStep = "确认接管后可再次执行 mihomoctl config apply，或运行 mihomoctl config link"
+		return nil
+	}
+
+	return execTakeover(res, plan, opts.LinkMode)
+}
+
+// execTakeover 执行接管；失败（典型是权限不足）时返回 LinkError，
+// 由命令层提示“提权重试”或“改用复制模式”，不静默降级。
+func execTakeover(res *ApplyResult, plan *TakeoverPlan, mode string) error {
+	used, err := plan.Execute(mode)
+	if err != nil {
+		return err
+	}
+	recordTakeover(res, plan, used)
+	return nil
+}
+
+func recordTakeover(res *ApplyResult, plan *TakeoverPlan, mode string) {
+	if mode == "linked" {
+		res.Takeover = "linked"
+	} else {
+		res.Takeover = "copy"
+	}
+	res.TakeoverPath = plan.Target
 }
 
 // Rollback 恢复指定备份（缺省为最新一份）并立即生效。
 func Rollback(file string, opts ApplyOptions) error {
-	if w := StartupConfigWarning(); w != "" && !opts.AllowPayloadOnly {
-		return fmt.Errorf("mihomo 启动配置未由 mihomoctl 管理: %s；如只需对当前进程回滚请加 --payload-only", w)
-	}
 	if file == "" {
 		var err error
 		file, err = latestBackup()
@@ -163,6 +244,7 @@ func Rollback(file string, opts ApplyOptions) error {
 	if err := writeFileAtomic(RuntimePath(), data, 0600); err != nil {
 		return err
 	}
+	SyncStartup()
 	if err := newAPIClient(data, opts).ReloadWithPayload(string(data), opts.Force); err != nil {
 		return fmt.Errorf("回滚配置已写入 %s，但 API 生效失败: %w", RuntimePath(), err)
 	}
@@ -286,6 +368,7 @@ func restore(prev []byte, opts ApplyOptions, c *client.Client) error {
 	if err := writeFileAtomic(RuntimePath(), prev, 0600); err != nil {
 		return err
 	}
+	SyncStartup()
 	if err := c.ReloadWithPayload(string(prev), opts.Force); err != nil {
 		return err
 	}

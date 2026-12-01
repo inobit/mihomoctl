@@ -24,7 +24,11 @@ type Local struct {
 }
 
 // ConfigDir 返回 mihomoctl 的配置目录，遵循 XDG 规范。
+// MIHOMOCTL_CONFIG_DIR 可直接指定整个目录，用于 sudo 提权后保持同一套配置。
 func ConfigDir() string {
+	if dir := os.Getenv("MIHOMOCTL_CONFIG_DIR"); dir != "" {
+		return dir
+	}
 	dir := os.Getenv("XDG_CONFIG_HOME")
 	if dir == "" {
 		home, _ := os.UserHomeDir()

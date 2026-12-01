@@ -2,6 +2,7 @@ package configctl
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -17,13 +18,16 @@ func TestApplyWithoutSources(t *testing.T) {
 	}
 }
 
-func TestApplyRequiresManagedStartupConfig(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("MIHOMO_STARTUP_CONFIG", "/tmp/not-runtime.yaml")
+// 接管不再阻止 apply：启动配置未同步只是 WARN，本次仍对当前进程生效。
+func TestApplyWithoutManagedStartupConfigWarns(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("MIHOMO_STARTUP_CONFIG", filepath.Join(dir, "user-config.yaml"))
 
+	// 没有 local/remote 时依然先报无来源，不会误写启动配置。
 	_, err := Apply(ApplyOptions{})
-	if err == nil || !strings.Contains(err.Error(), "启动配置未由 mihomoctl 管理") {
-		t.Fatalf("期望启动配置检查报错，实际: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "既没有 local.yaml 也没有 remote") {
+		t.Fatalf("期望无来源错误，实际: %v", err)
 	}
 }
 

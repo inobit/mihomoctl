@@ -14,7 +14,7 @@ mihomoctl/
 │   ├── root.go               # 根命令（无参=status）+ 全局 flag
 │   ├── help.go               # 根 -h 打印完整命令树（含嵌套子命令与参数）
 │   ├── group.go              # group：交互式策略组 → 节点
-│   ├── config.go             # config init/set/show/apply/rollback
+│   ├── config.go             # config init/set/show/link/apply/rollback
 │   ├── mode.go               # mode / mode set + newClient() 工厂
 │   ├── status.go             # status（无参复用）
 │   ├── connection.go         # connection list + switch <group> <node>
@@ -44,7 +44,10 @@ mihomoctl/
 
 - `internal/client` 唯一 HTTP 封装，`cmd/mode.go:newClient()` 唯一工厂
 - `internal/configctl` 唯一配置装配入口：`x-mihomoctl.remote` 合并时剥离，校验用 `mihomo -t -f -`，校验失败不改文件；生效走 payload reload + 健康检查，失败回滚上一版
-- `config apply` 默认要求 mihomo 启动配置指向 `runtime.yaml`；`--payload-only` 才允许只改当前进程
+- 接管启动配置（`startup.go`）：`PlanTakeover` 判定 Already/Missing/File/Symlink/CopyManaged，`Execute` 默认只试软链，权限不足返回 `LinkError`（**不静默降级**，由 cmd 提示提权或 `--link-mode copy`）；必须**先写 runtime.yaml 再接管**，否则软链指向空文件会让 mihomo 起不来
+- `build.go` 记录上一次构建时间/来源/订阅地址：时间窗（apply 的 `--max-age`，默认 10m）内复用 runtime，`-f` 强制刷新；`--force-inbound` 才是 PUT /configs?force=true
+- 首次 `config apply` 会交互确认接管（`y/N`），备份原文件后建软链；之后 apply 不再询问；非交互环境需 `--yes`，只想改当前进程用 `--payload-only`
+- `config link` 只做接管：默认打印命令，`--run` 才写入；`MIHOMOCTL_CONFIG_DIR` 可显式指定配置目录（sudo 提权后复用同一套配置）
 - `internal/interact` 负责所有 bubbletea 交互，`selector.go:Update` 处理 `speedTestResultMsg`，日志过滤在 `log.go:logMatches`
 - 提示统一走 `internal/ui`；表格/配置正文不加前缀，`NO_COLOR=1` 可关闭颜色
 - 需要「多条慢操作并行 + 进度」时用 `interact.RunTasks(tasks, opts)`，不要另写 spinner
@@ -60,9 +63,10 @@ go vet ./...                  # 检查
 ./mihomoctl group             # 交互式：选策略组 → 选节点（t 测速）
 ./mihomoctl config init       # 生成 local.yaml
 ./mihomoctl config set --remote <url>        # 也支持 --server/--secret
-./mihomoctl config apply [--payload-only]     # 装配 + 校验 + 生效
+./mihomoctl config apply [--yes] [-f] [--payload-only]  # 装配 + 校验 + 接管 + 生效
 ./mihomoctl config show       # 查看 runtime.yaml（secret 脱敏）
-./mihomoctl config rollback [备份文件]
+./mihomoctl config link [--run] [--link-mode]  # 只做启动配置接管
+./mihomoctl config rollback [备份文件] [--payload-only]
 ./mihomoctl mode [set <mode>] # 查看/切换模式 (rule/global/direct)
 ./mihomoctl switch <group> <node> # 直切节点
 ./mihomoctl connection list   # 连接列表
@@ -75,4 +79,4 @@ go vet ./...                  # 检查
 ./mihomoctl provider update [name] [--rule] # 不指定名称=全部
 ```
 
-`mihomoctl -h` 输出完整命令树；`runtime.yaml` 需由 `/etc/mihomo/config.yaml` 软链指向，否则 `config apply` 默认报错。
+`mihomoctl -h` 输出完整命令树；`config apply` 首次会提示接管 mihomo 启动配置（软链优先，失败降级复制），接管后重启也生效。

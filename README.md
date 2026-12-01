@@ -44,18 +44,49 @@ local 配置保存在 `$XDG_CONFIG_HOME/mihomoctl/local.yaml`（默认 `~/.confi
 装配后的配置在同目录的 `runtime.yaml`。`local.yaml` 中的 `x-mihomoctl` 段只供 mihomoctl 使用，合并时剥离。
 
 `config apply` 用 mihomo 自带的 `mihomo -t` 校验候选配置，校验失败只报错、不改文件也不 reload；
-生效后健康检查失败会自动回滚上一版 runtime（备份保留最近 5 份）。
+生效后健康检查失败会自动回滚上一版 runtime（每个 apply 都会把上一版备份到 `backups/`，保留最近 5 份）。
 
 环境变量覆盖：`MIHOMO_SERVER` / `MIHOMO_SECRET` / `MIHOMO_REMOTE` / `MIHOMO_BINARY` / `MIHOMO_HOME` / `MIHOMO_STARTUP_CONFIG`。
 
-启动时让 mihomo 读取装配结果：
+### 首次接管 mihomo 的启动配置
 
-```bash
-sudo ln -sfn ~/.config/mihomoctl/runtime.yaml /etc/mihomo/config.yaml
+第一次 `config apply` 会自动接管 mihomo 读取的配置文件（Linux 默认 `/etc/mihomo/config.yaml`），
+让重启后也用 mihomoctl 装配的配置：
+
+```
+mihomoctl config init            # 生成 local.yaml
+mihomoctl config set --remote <订阅地址>
+mihomoctl config apply           # 提示接管 → y/N 确认
 ```
 
-mihomoctl 不管理 mihomo 的 service 文件。`config apply` 会先确认启动配置指向 `runtime.yaml`：
-不指向则直接报错，**不下载、不合并、不写盘**；如果只想改当前进程，显式加 `--payload-only`（重启后失效）。
+确认后流程固定为：写 runtime.yaml → 原文件原地备份（`config.yaml.bak-<时间>`）→ 建软链 → reload 生效。
+因为 runtime.yaml 先落地再建软链，不会出现软链指向空文件、mihomo 重启起不来的情况；
+之后的 apply 不再询问。
+
+软链需要权限：Linux 写 `/etc` 需 root，Windows 需管理员或开发者模式。**不会静默降级**，
+失败时会提示二选一：
+
+1. 提权重跑（带入 `MIHOMOCTL_CONFIG_DIR`，sudo 后仍用同一套配置）：
+   `sudo env MIHOMOCTL_CONFIG_DIR=<dir> mihomoctl config apply --yes`
+2. 改用复制方式写入原配置文件（保持原文件名，每次 apply 重写内容）：
+   `mihomoctl config apply --link-mode copy`
+
+重复 apply 不必每次重新下载订阅：默认 10 分钟时间窗内直接复用已有 `runtime.yaml`，
+窗口外或订阅地址变化才重新拉取；`-f/--force` 忽略时间窗强制刷新。相关参数：
+
+```
+mihomoctl config apply --yes                 # 非交互环境：自动确认接管
+mihomoctl config apply -f                    # 强制重新下载并重新装配
+mihomoctl config apply --max-age 0           # 禁用时间窗复用
+mihomoctl config apply --force-inbound        # 同时重建全部入站监听
+mihomoctl config apply --payload-only        # 只对当前进程生效，不动启动配置
+mihomoctl config apply --link-mode copy      # 复制模式（Windows / 无 root 时用）
+mihomoctl config link                        # 只做接管，打印需要执行的命令
+mihomoctl config link --run                  # 直接执行接管（需相应权限）
+```
+
+mihomoctl 不管理 mihomo 的 service 文件，systemd / Windows 服务里的 `ExecStart` 不用改，
+只需启动配置路径指向 runtime.yaml 即可（默认路径或 `-f`/`-d` 指向的位置）。
 
 ## 命令
 
@@ -175,8 +206,9 @@ mihomoctl tun off               # 关闭 TUN
 mihomoctl config init [--force]             # 生成最小 local.yaml
 mihomoctl config set --remote <url>        # 也支持 --server / --secret（-p 交互式输入）
 mihomoctl config show                       # 展示当前 runtime.yaml（secret 脱敏）
-mihomoctl config apply [--remote <url>] [--force] [--payload-only]
-mihomoctl config rollback [备份文件] [--payload-only]
+mihomoctl config apply [-f] [--max-age 10m] [--remote <url>] [--force-inbound] [--payload-only] [--yes] [--link-mode auto|symlink|copy]
+mihomoctl config link [--run] [--link-mode auto|symlink|copy]
+mihomoctl config rollback [备份文件] [--payload-only] [--force]
 ```
 
 ## 注意事项
