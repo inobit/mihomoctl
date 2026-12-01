@@ -24,7 +24,7 @@ func setupTakeover(t *testing.T) (dir, target string) {
 func TestPlanTakeoverMissing(t *testing.T) {
 	_, target := setupTakeover(t)
 
-	plan, err := PlanTakeover()
+	plan, err := PlanTakeover(target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestPlanTakeoverFileBacksUp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plan, err := PlanTakeover()
+	plan, err := PlanTakeover(target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestPlanTakeoverSymlinkElsewhere(t *testing.T) {
 		t.Skip("当前环境不支持软链")
 	}
 
-	plan, err := PlanTakeover()
+	plan, err := PlanTakeover(target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestTakeoverCopyFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plan, err := PlanTakeover()
+	plan, err := PlanTakeover(target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,14 +126,16 @@ func TestTakeoverCopyFallback(t *testing.T) {
 		t.Fatalf("启动配置内容未同步: %q err=%v", data, err)
 	}
 
-	// runtime 变化后 SyncStartup 应把内容再同步过去。
+	// 再次 apply（copy 模式）重新写入最新 runtime 内容。
 	if err := writeFileAtomic(RuntimePath(), []byte("mixed-port: 7891\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	SyncStartup()
+	if err := WriteStartup(target); err != nil {
+		t.Fatal(err)
+	}
 	data, _ = os.ReadFile(target)
 	if string(data) != "mixed-port: 7891\n" {
-		t.Fatalf("SyncStartup 未同步内容: %q", data)
+		t.Fatalf("WriteStartup 未同步内容: %q", data)
 	}
 }
 
@@ -143,22 +145,22 @@ func TestPlanTakeoverAlreadyLinked(t *testing.T) {
 		t.Skip("当前环境不支持软链")
 	}
 
-	plan, err := PlanTakeover()
+	plan, err := PlanTakeover(target)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if plan.Kind != TakeoverAlready || plan.NeedsConfirm() {
 		t.Fatalf("已接管时不应再询问: kind=%v", plan.Kind)
 	}
-	if w := StartupConfigWarning(); w != "" {
-		t.Fatalf("已接管时不应告警: %s", w)
+	if !StartupSynced(target) {
+		t.Fatal("已接管时应视为已同步")
 	}
 }
 
 func TestPlanTakeoverNeedsRuntime(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
-	if _, err := PlanTakeover(); err == nil {
+	if _, err := PlanTakeover(filepath.Join(dir, "config.yaml")); err == nil {
 		t.Fatal("runtime.yaml 不存在时应报错")
 	}
 }
@@ -174,8 +176,8 @@ func TestTakeoverSymlinkPermissionDenied(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(roDir, 0o755) })
-	t.Setenv("MIHOMO_STARTUP_CONFIG", filepath.Join(roDir, "config.yaml"))
-	plan, err := PlanTakeover()
+	roTarget := filepath.Join(roDir, "config.yaml")
+	plan, err := PlanTakeover(roTarget)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,4 +187,25 @@ func TestTakeoverSymlinkPermissionDenied(t *testing.T) {
 		t.Fatalf("应返回 LinkError，实际: %T %v", err, err)
 	}
 	_ = target
+}
+
+// 复制模式：WriteStartup 把 runtime 内容写进启动配置（保持原文件名）。
+func TestWriteStartupCopy(t *testing.T) {
+	_, target := setupTakeover(t)
+	if err := os.WriteFile(target, []byte("mixed-port: 1111\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(RuntimePath(), []byte("mixed-port: 7891\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteStartup(target); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil || string(data) != "mixed-port: 7891\n" {
+		t.Fatalf("启动配置未写入: %q err=%v", data, err)
+	}
+	if !StartupSynced(target) {
+		t.Fatal("写入后应视为已同步")
+	}
 }

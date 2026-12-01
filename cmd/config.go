@@ -39,7 +39,8 @@ var configSetCmd = &cobra.Command{
 		server, _ := cmd.Flags().GetString("server")
 		secret, _ := cmd.Flags().GetString("secret")
 		remote := cmd.Flags().Lookup("remote")
-		changed := cmd.Flags().Changed("server") || cmd.Flags().Changed("secret") || (remote != nil && remote.Changed)
+		changed := cmd.Flags().Changed("server") || cmd.Flags().Changed("secret") || (remote != nil && remote.Changed) ||
+			cmd.Flags().Changed("bin") || cmd.Flags().Changed("home") || cmd.Flags().Changed("config")
 
 		if !changed {
 			ui.Error("请至少指定 --server、--secret 或 --remote")
@@ -93,6 +94,27 @@ var configSetCmd = &cobra.Command{
 				os.Exit(1)
 			}
 		}
+		if cmd.Flags().Changed("bin") || cmd.Flags().Changed("home") || cmd.Flags().Changed("config") {
+			ov := targetOverrides(cmd)
+			if cmd.Flags().Changed("bin") {
+				if err := l.SetBin(ov.Bin); err != nil {
+					ui.Error("%v", err)
+					os.Exit(1)
+				}
+			}
+			if cmd.Flags().Changed("home") {
+				if err := l.SetHome(ov.Home); err != nil {
+					ui.Error("%v", err)
+					os.Exit(1)
+				}
+			}
+			if cmd.Flags().Changed("config") {
+				if err := l.SetConfigFile(ov.Config); err != nil {
+					ui.Error("%v", err)
+					os.Exit(1)
+				}
+			}
+		}
 		ui.OK("配置已保存到 %s", configctl.LocalPath())
 	},
 }
@@ -113,25 +135,40 @@ var configShowCmd = &cobra.Command{
 			os.Exit(1)
 		}
 		fmt.Printf("# runtime: %s\n", configctl.RuntimePath())
+		if tgt, err := configctl.ResolveTarget(configctl.Overrides{}); err == nil {
+			fmt.Printf("# bin:    %s (%s)%s\n", tgt.Bin, tgt.Sources["bin"], versionSuffix(tgt.Version))
+			fmt.Printf("# home:   %s (%s)\n", tgt.Home, tgt.Sources["home"])
+			fmt.Printf("# config: %s (%s)\n", tgt.Config, tgt.Sources["config"])
+		} else {
+			fmt.Printf("# target: 未解析（%v）\n", err)
+		}
 		os.Stdout.Write(masked)
 	},
 }
 
-var configLinkCmd = &cobra.Command{
-	Use:   "link",
-	Short: "让 mihomo 启动配置与 runtime.yaml 同步",
-	Long: `把 mihomo 实际读取的启动配置（如 /etc/mihomo/config.yaml）指向 runtime.yaml，
+var configAdoptCmd = &cobra.Command{
+	Use:   "adopt",
+	Short: "接管 mihomo 的启动配置",
+	Long: `把 mihomo 的启动配置（-f，缺省为 <home>/config.yaml）接管为 runtime.yaml，
 使重启后依然使用 mihomoctl 装配出的配置。
 
-优先建软链；若平台不允许（Windows 需管理员/开发者模式，Linux 写 /etc 需 root），
-自动降级为把 runtime.yaml 内容复制到启动配置。会先确认 runtime.yaml 已存在。
-默认只打印将要执行的命令，加 --run 才真正写入。`,
+启动方式按 flag > local.yaml > 运行中进程 的顺序解析；解析失败直接报错，不做任何改动。
+默认只打印将要执行的命令，加 --run 才真正写入；软链失败会提示提权重试或 --link-mode copy。`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		run, _ := cmd.Flags().GetBool("run")
 		linkMode, _ := cmd.Flags().GetString("link-mode")
 
-		plan, err := configctl.PlanTakeover()
+		target, err := configctl.ResolveTarget(targetOverrides(cmd))
+		if err != nil {
+			ui.Error("%v", err)
+			os.Exit(1)
+		}
+		for _, w := range target.Warnings {
+			ui.Warn("%s", w)
+		}
+
+		plan, err := configctl.PlanTakeover(target.Config)
 		if err != nil {
 			ui.Error("%v", err)
 			os.Exit(1)
@@ -146,7 +183,7 @@ var configLinkCmd = &cobra.Command{
 				ui.Info("%s", line)
 			}
 			ui.Info("执行以下命令完成同步（需相应权限）:")
-			fmt.Println("  mihomoctl config link --run")
+			fmt.Println("  mihomoctl config adopt --run")
 			fmt.Println("  " + plan.Command())
 			return
 		}
@@ -155,7 +192,7 @@ var configLinkCmd = &cobra.Command{
 		if err != nil {
 			var linkErr *configctl.LinkError
 			if errors.As(err, &linkErr) {
-				printLinkFailure(linkErr.Plan, "config link", linkMode)
+				printLinkFailure(linkErr.Plan, "config adopt", linkMode)
 				os.Exit(1)
 			}
 			ui.Error("%v", err)
@@ -170,7 +207,11 @@ var configApplyCmd = &cobra.Command{
 	Short: "装配、校验并生效 runtime 配置",
 	Long: `local + remote 合并生成 runtime 配置，经 mihomo -t 校验通过后写盘并通过 API 生效。
 
-首次执行会接管 mihomo 的启动配置（默认 /etc/mihomo/config.yaml）：提示确认后
+先做 pre-check 确定 mihomo 的启动方式（bin / home / config），来源优先级：
+--bin/--home/--config > 环境变量 > local.yaml 的 x-mihomoctl 段 > 运行中进程探测。
+探测失败直接报错，不下载、不写盘。config 缺省为 <home>/config.yaml。
+
+首次执行会接管 mihomo 的启动配置：提示确认后
 原地备份原文件，再建软链指向 runtime.yaml。软链需要权限（Linux 写 /etc 需 root，
 Windows 需管理员或开发者模式）；权限不足时不会静默降级，而是提示二选一：
   1) 提权后重跑本命令（会用时间窗内已生成的 runtime，不重复下载）
@@ -202,6 +243,7 @@ Windows 需管理员或开发者模式）；权限不足时不会静默降级，
 			SkipTakeover: payloadOnly,
 			LinkMode:     linkMode,
 			Confirm:      confirmTakeover(autoYes),
+			Overrides:    targetOverrides(cmd),
 		})
 		if res != nil {
 			printApplyResult(res)
@@ -216,6 +258,21 @@ Windows 需管理员或开发者模式）；权限不足时不会静默降级，
 			os.Exit(1)
 		}
 	},
+}
+
+// targetOverrides 收集 --bin / --home / --config 三个临时覆盖。
+func targetOverrides(cmd *cobra.Command) configctl.Overrides {
+	bin, _ := cmd.Flags().GetString("bin")
+	home, _ := cmd.Flags().GetString("home")
+	config, _ := cmd.Flags().GetString("config")
+	return configctl.Overrides{Bin: bin, Home: home, Config: config}
+}
+
+// addTargetFlags 给命令加上启动方式覆盖参数。
+func addTargetFlags(cmd *cobra.Command) {
+	cmd.Flags().String("bin", "", "mihomo 可执行文件路径（覆盖探测结果）")
+	cmd.Flags().String("home", "", "mihomo 工作目录 -d（覆盖探测结果）")
+	cmd.Flags().String("config", "", "mihomo 启动配置 -f（缺省 <home>/config.yaml）")
 }
 
 // printApplyResult 输出装配结果（错误路径也要把已产生的告警与结果打完）。
@@ -236,7 +293,7 @@ func printApplyResult(res *configctl.ApplyResult) {
 }
 
 // printLinkFailure 在软链失败时给出两条出路：提权重跑或改用复制模式。
-// base 为等价的自命令（如 config apply / config link）。
+// base 为等价的自命令（如 config apply / config adopt）。
 func printLinkFailure(plan *configctl.TakeoverPlan, base, mode string) {
 	ui.Error("接管 %s 失败：需要写入权限", plan.Target)
 	fmt.Println("  1) 提权重跑（复用时间窗内的 runtime，不重复下载）:")
@@ -254,7 +311,7 @@ func sudoCommand(base string) string {
 		exe = "mihomoctl"
 	}
 	extra := "--yes"
-	if strings.HasPrefix(base, "config link") {
+	if strings.HasPrefix(base, "config adopt") {
 		extra = "--run"
 	}
 	return fmt.Sprintf("sudo env MIHOMOCTL_CONFIG_DIR=%s %s %s %s", configctl.ConfigDir(), exe, base, extra)
@@ -290,6 +347,13 @@ func confirmTakeover(autoYes bool) func(*configctl.TakeoverPlan) bool {
 	}
 }
 
+func versionSuffix(v string) string {
+	if v == "" {
+		return ""
+	}
+	return " " + v
+}
+
 func takeoverLabel(mode string) string {
 	if mode == "copy" {
 		return "复制内容"
@@ -299,8 +363,12 @@ func takeoverLabel(mode string) string {
 
 var configRollbackCmd = &cobra.Command{
 	Use:   "rollback [备份文件]",
-	Short: "恢复上一版 runtime 配置",
-	Args:  cobra.MaximumNArgs(1),
+	Short: "回滚到历史 runtime 配置",
+	Long: `把 runtime.yaml 恢复到备份版本（默认最新一份），并 reload 生效。
+
+默认只替换 runtime.yaml：启动配置是软链时自动跟随，不需要额外操作。
+如果你用的是 copy 方式（启动配置是真实文件），加 --link-mode copy 一并改写它。`,
+	Args: cobra.MaximumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		file := ""
 		if len(args) > 0 {
@@ -308,11 +376,14 @@ var configRollbackCmd = &cobra.Command{
 		}
 		force, _ := cmd.Flags().GetBool("force")
 		payloadOnly, _ := cmd.Flags().GetBool("payload-only")
+		linkMode, _ := cmd.Flags().GetString("link-mode")
 		err := configctl.Rollback(file, configctl.ApplyOptions{
 			Force:        force,
 			Server:       viper.GetString("server"),
 			Secret:       viper.GetString("secret"),
 			SkipTakeover: payloadOnly,
+			LinkMode:     linkMode,
+			Overrides:    targetOverrides(cmd),
 		})
 		if err != nil {
 			ui.Error("回滚失败: %v", err)
@@ -329,9 +400,11 @@ var configCmd = &cobra.Command{
 
 func init() {
 	configInitCmd.Flags().Bool("force", false, "覆盖已有 local.yaml")
-	configLinkCmd.Flags().Bool("run", false, "直接写入（需要 root 或目标目录可写）")
-	configLinkCmd.Flags().String("link-mode", "auto", "同步方式: auto|symlink|copy")
+	configAdoptCmd.Flags().Bool("run", false, "直接写入（需要 root 或目标目录可写）")
+	configAdoptCmd.Flags().String("link-mode", "auto", "同步方式: auto|symlink|copy")
+	addTargetFlags(configAdoptCmd)
 	configSetCmd.Flags().String("remote", "", "远程配置订阅地址")
+	addTargetFlags(configSetCmd)
 	configApplyCmd.Flags().String("remote", "", "本次使用的订阅地址（覆盖 local.yaml）")
 	configApplyCmd.Flags().BoolP("force", "f", false, "强制重新下载订阅并重新装配（忽略时间窗）")
 	configApplyCmd.Flags().Bool("force-inbound", false, "同时重建全部入站监听")
@@ -339,13 +412,16 @@ func init() {
 	configApplyCmd.Flags().Bool("payload-only", false, "只影响当前进程，不改动启动配置")
 	configApplyCmd.Flags().BoolP("yes", "y", false, "自动确认首次接管启动配置")
 	configApplyCmd.Flags().String("link-mode", "auto", "接管方式: auto|symlink|copy")
+	addTargetFlags(configApplyCmd)
 	configRollbackCmd.Flags().Bool("force", false, "同时重建全部入站监听")
 	configRollbackCmd.Flags().Bool("payload-only", false, "只影响当前进程，不改动启动配置")
+	configRollbackCmd.Flags().String("link-mode", "", "同时按该方式改写启动配置（copy）；默认只回滚 runtime.yaml")
+	addTargetFlags(configRollbackCmd)
 
 	configCmd.AddCommand(configInitCmd)
 	configCmd.AddCommand(configSetCmd)
 	configCmd.AddCommand(configShowCmd)
-	configCmd.AddCommand(configLinkCmd)
+	configCmd.AddCommand(configAdoptCmd)
 	configCmd.AddCommand(configApplyCmd)
 	configCmd.AddCommand(configRollbackCmd)
 	rootCmd.AddCommand(configCmd)

@@ -21,24 +21,30 @@ func TestApplyReusesRuntimeWithinMaxAge(t *testing.T) {
 	if err := writeFileAtomic(RuntimePath(), []byte("mixed-port: 7890\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	saveBuildMeta(buildMeta{BuiltAt: time.Now(), Source: "local", Remote: ""})
+	saveBuildMeta(buildMeta{BuiltAt: time.Now(), Source: "local", Remote: "", LocalHash: localFingerprint(local)})
 
-	meta, ok := reusableRuntime("", 10*time.Minute)
+	meta, ok := reusableRuntime(local, "", 10*time.Minute)
 	if !ok {
 		t.Fatal("时间窗内应可复用")
 	}
 	if meta.Source != "local" {
 		t.Fatalf("来源应保留: %q", meta.Source)
 	}
-	if _, ok := reusableRuntime("", 0); ok {
+	if _, ok := reusableRuntime(local, "", 0); ok {
 		t.Fatal("max-age=0 时不应复用")
 	}
-	if _, ok := reusableRuntime("https://other.invalid/sub", 10*time.Minute); ok {
+	if _, ok := reusableRuntime(local, "https://other.invalid/sub", 10*time.Minute); ok {
 		t.Fatal("订阅地址变化时不应复用")
 	}
 
-	saveBuildMeta(buildMeta{BuiltAt: time.Now().Add(-time.Hour), Source: "local"})
-	if _, ok := reusableRuntime("", 10*time.Minute); ok {
+	saveBuildMeta(buildMeta{BuiltAt: time.Now().Add(-time.Hour), Source: "local", LocalHash: localFingerprint(local)})
+	if _, ok := reusableRuntime(local, "", 10*time.Minute); ok {
 		t.Fatal("超出时间窗不应复用")
+	}
+
+	// local.yaml 改动后必须重建，不能被时间窗挡住。
+	saveBuildMeta(buildMeta{BuiltAt: time.Now(), Source: "local", LocalHash: localFingerprint(local)})
+	if _, ok := reusableRuntime([]byte("mixed-port: 7891\n"), "", 10*time.Minute); ok {
+		t.Fatal("local.yaml 变化后不应复用")
 	}
 }

@@ -35,9 +35,10 @@ func TestValidateWithMihomoBinary(t *testing.T) {
 	if _, err := os.Stat("/usr/local/bin/mihomo"); err != nil {
 		t.Skip("本机没有 mihomo，跳过权威校验测试")
 	}
+	target := &Target{Bin: "/usr/local/bin/mihomo", Home: t.TempDir()}
 
 	good := []byte("external-controller: 127.0.0.1:9090\nsecret: test\nmixed-port: 7890\n")
-	if err := Validate(good); err != nil {
+	if err := Validate(good, target); err != nil {
 		t.Fatalf("合法配置校验失败: %v", err)
 	}
 
@@ -51,7 +52,7 @@ func TestValidateWithMihomoBinary(t *testing.T) {
     server: 127.0.0.1
     port: 1081
 `)
-	if err := Validate(bad); err == nil {
+	if err := Validate(bad, target); err == nil {
 		t.Fatal("重复节点名应校验失败")
 	}
 }

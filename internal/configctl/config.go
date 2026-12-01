@@ -115,6 +115,31 @@ func (l *Local) Secret() string {
 	return getString(rootMap(l.Doc), "secret")
 }
 
+// Bin 返回 x-mihomoctl.bin（mihomo 可执行文件路径）。
+func (l *Local) Bin() string { return l.meta("bin") }
+
+// Home 返回 x-mihomoctl.home（mihomo 工作目录，对应 -d）。
+func (l *Local) Home() string { return l.meta("home") }
+
+// ConfigFile 返回 x-mihomoctl.config（启动配置，对应 -f）。
+func (l *Local) ConfigFile() string { return l.meta("config") }
+
+func (l *Local) meta(key string) string {
+	if l == nil || rootMap(l.Doc) == nil {
+		return ""
+	}
+	return getString(rootMap(l.Doc), metaKey, key)
+}
+
+// SetBin 写入可执行文件路径。
+func (l *Local) SetBin(v string) error { return l.setNested(metaKey, "bin", v) }
+
+// SetHome 写入工作目录。
+func (l *Local) SetHome(v string) error { return l.setNested(metaKey, "home", v) }
+
+// SetConfigFile 写入启动配置路径。
+func (l *Local) SetConfigFile(v string) error { return l.setNested(metaKey, "config", v) }
+
 // SetRemote 写入订阅地址。
 func (l *Local) SetRemote(v string) error { return l.setNested(metaKey, "remote", v) }
 

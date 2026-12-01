@@ -34,12 +34,14 @@ type ApplyOptions struct {
 	SkipTakeover bool                     // 只对当前进程生效，不改动 mihomo 启动配置
 	LinkMode     string                   // auto（默认，仅软链）/ symlink / copy
 	Confirm      func(*TakeoverPlan) bool // 首次接管时的交互确认；nil 表示不自动接管
+	Overrides    Overrides                // 命令行对 bin/home/config 的临时覆盖
 }
 
 // ApplyResult 描述本次装配结果，Warnings 需由调用方展示。
 type ApplyResult struct {
 	Source       string // local+remote / local / remote
 	Runtime      string
+	Target       *Target // 本次使用的启动方式（bin/home/config）
 	Backup       string
 	Takeover     string // linked / copy / ""（未接管）
 	TakeoverPath string // 被接管的启动配置路径
@@ -54,6 +56,14 @@ func Apply(opts ApplyOptions) (*ApplyResult, error) {
 	if opts.LinkMode == "" {
 		opts.LinkMode = "auto"
 	}
+
+	// pre-check：先确定 bin/home/config，探测失败时什么都不做。
+	target, err := ResolveTarget(opts.Overrides)
+	if err != nil {
+		return nil, err
+	}
+	res.Target = target
+	res.Warnings = append(res.Warnings, target.Warnings...)
 
 	l, err := LoadLocal()
 	if err != nil {
@@ -83,7 +93,7 @@ func Apply(opts ApplyOptions) (*ApplyResult, error) {
 	var merged []byte
 	var cached bool
 	if !opts.Refresh {
-		if meta, ok := reusableRuntime(remoteURL, opts.MaxAge); ok {
+		if meta, ok := reusableRuntime(localBytes, remoteURL, opts.MaxAge); ok {
 			merged, err = os.ReadFile(RuntimePath())
 			if err != nil {
 				return nil, err
@@ -134,7 +144,7 @@ func Apply(opts ApplyOptions) (*ApplyResult, error) {
 	}
 
 	// 校验守门：失败时磁盘与运行中的配置都保持原样。
-	if err := Validate(merged); err != nil {
+	if err := Validate(merged, target); err != nil {
 		return nil, err
 	}
 
@@ -148,7 +158,12 @@ func Apply(opts ApplyOptions) (*ApplyResult, error) {
 		return nil, err
 	}
 	if !cached {
-		saveBuildMeta(buildMeta{BuiltAt: time.Now(), Source: res.Source, Remote: remoteURL})
+		saveBuildMeta(buildMeta{
+			BuiltAt:   time.Now(),
+			Source:    res.Source,
+			Remote:    remoteURL,
+			LocalHash: localFingerprint(localBytes),
+		})
 	}
 
 	c := newAPIClient(merged, opts)
@@ -167,7 +182,7 @@ func Apply(opts ApplyOptions) (*ApplyResult, error) {
 
 	// 配置已生效后再接管启动配置：接管失败不影响当前进程，但会带着错误返回，
 	// 让用户决定提权重试或改用复制方式。
-	if err := takeover(res, opts); err != nil {
+	if err := takeover(res, opts, target.Config); err != nil {
 		return res, err
 	}
 	return res, nil
@@ -175,16 +190,17 @@ func Apply(opts ApplyOptions) (*ApplyResult, error) {
 
 // takeover 让 mihomo 的启动配置与 runtime.yaml 同步。
 // 已在同步状态时不询问；首次接管且会覆盖现有配置时才请求确认。
-func takeover(res *ApplyResult, opts ApplyOptions) error {
+func takeover(res *ApplyResult, opts ApplyOptions, configPath string) error {
 	if opts.SkipTakeover {
-		if w := StartupConfigWarning(); w != "" {
+		if !StartupSynced(configPath) {
+			w := fmt.Sprintf("%s 与 runtime.yaml 未同步", configPath)
 			res.Warnings = append(res.Warnings, w+"（--payload-only：本次仅影响当前进程）")
 			res.NextStep = "runtime.yaml 已生成并对当前进程生效；想让重启也生效请执行 mihomoctl config apply（不带 --payload-only）"
 		}
 		return nil
 	}
 
-	plan, err := PlanTakeover()
+	plan, err := PlanTakeover(configPath)
 	if err != nil {
 		res.Warnings = append(res.Warnings, err.Error())
 		return nil
@@ -192,13 +208,14 @@ func takeover(res *ApplyResult, opts ApplyOptions) error {
 	if plan.Kind == TakeoverAlready {
 		return nil // 已在同步状态，不重复汇报
 	}
-	if !plan.NeedsConfirm() {
+	// --link-mode copy 是用户显式选择：直接覆盖启动配置，不再询问。
+	if !plan.NeedsConfirm() || opts.LinkMode == "copy" {
 		return execTakeover(res, plan, opts.LinkMode)
 	}
 
 	if opts.Confirm == nil || !opts.Confirm(plan) {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("%s 未接管（已拒绝），本次只对当前进程生效，重启后会失效", plan.Target))
-		res.NextStep = "确认接管后可再次执行 mihomoctl config apply，或运行 mihomoctl config link"
+		res.NextStep = "确认接管后可再次执行 mihomoctl config apply，或运行 mihomoctl config adopt"
 		return nil
 	}
 
@@ -238,13 +255,22 @@ func Rollback(file string, opts ApplyOptions) error {
 	if err != nil {
 		return fmt.Errorf("读取备份 %s 失败: %w", file, err)
 	}
-	if err := Validate(data); err != nil {
+	target, err := ResolveTarget(opts.Overrides)
+	if err != nil {
+		return err
+	}
+	if err := Validate(data, target); err != nil {
 		return err
 	}
 	if err := writeFileAtomic(RuntimePath(), data, 0600); err != nil {
 		return err
 	}
-	SyncStartup()
+	// 默认只回滚 runtime.yaml（软链会自动跟随）；显式 --link-mode copy 才改写启动配置。
+	if opts.LinkMode == "copy" {
+		if err := WriteStartup(target.Config); err != nil {
+			return fmt.Errorf("runtime.yaml 已回滚，但启动配置写入失败: %w", err)
+		}
+	}
 	if err := newAPIClient(data, opts).ReloadWithPayload(string(data), opts.Force); err != nil {
 		return fmt.Errorf("回滚配置已写入 %s，但 API 生效失败: %w", RuntimePath(), err)
 	}
@@ -277,15 +303,13 @@ func fetchRemote(rawURL string) ([]byte, error) {
 }
 
 // Validate 用 mihomo 自身的 -t 模式校验配置；不启动监听，失败时不产生任何副作用。
-func Validate(data []byte) error {
-	bin := os.Getenv("MIHOMO_BINARY")
-	if bin == "" {
-		bin = "/usr/local/bin/mihomo"
+func Validate(data []byte, target *Target) error {
+	if target == nil {
+		return fmt.Errorf("缺少 mihomo 启动方式（bin/home），无法校验")
 	}
-	home := validatorHome()
 	ctx, cancel := context.WithTimeout(context.Background(), validateTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "-t", "-d", home, "-f", "-")
+	cmd := exec.CommandContext(ctx, target.Bin, "-t", "-d", target.Home, "-f", "-")
 	cmd.Stdin = bytes.NewReader(data)
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() == context.DeadlineExceeded {
@@ -358,17 +382,36 @@ func latestBackup() (string, error) {
 	return filepath.Join(BackupDir(), names[len(names)-1]), nil
 }
 
+func targetOf(opts ApplyOptions) *Target {
+	t, err := ResolveTarget(opts.Overrides)
+	if err != nil {
+		return nil
+	}
+	return t
+}
+
+func configOf(opts ApplyOptions) string {
+	if t := targetOf(opts); t != nil {
+		return t.Config
+	}
+	return ""
+}
+
 func restore(prev []byte, opts ApplyOptions, c *client.Client) error {
 	if len(prev) == 0 {
 		return fmt.Errorf("没有上一版 runtime 可回滚（首次装配），请手动恢复 %s", RuntimePath())
 	}
-	if err := Validate(prev); err != nil {
+	if err := Validate(prev, targetOf(opts)); err != nil {
 		return fmt.Errorf("上一版配置校验失败，无法自动回滚: %w", err)
 	}
 	if err := writeFileAtomic(RuntimePath(), prev, 0600); err != nil {
 		return err
 	}
-	SyncStartup()
+	if opts.LinkMode == "copy" {
+		if err := WriteStartup(configOf(opts)); err != nil {
+			return fmt.Errorf("runtime.yaml 已恢复，但启动配置写入失败: %w", err)
+		}
+	}
 	if err := c.ReloadWithPayload(string(prev), opts.Force); err != nil {
 		return err
 	}

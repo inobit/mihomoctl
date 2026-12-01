@@ -48,45 +48,69 @@ local 配置保存在 `$XDG_CONFIG_HOME/mihomoctl/local.yaml`（默认 `~/.confi
 
 环境变量覆盖：`MIHOMO_SERVER` / `MIHOMO_SECRET` / `MIHOMO_REMOTE` / `MIHOMO_BINARY` / `MIHOMO_HOME` / `MIHOMO_STARTUP_CONFIG`。
 
-### 首次接管 mihomo 的启动配置
+### 启动方式（bin / home / config）
 
-第一次 `config apply` 会自动接管 mihomo 读取的配置文件（Linux 默认 `/etc/mihomo/config.yaml`），
-让重启后也用 mihomoctl 装配的配置：
+`apply`、`link`、`rollback` 都需要知道 mihomo 的启动方式，顺序为：
 
 ```
-mihomoctl config init            # 生成 local.yaml
+--bin / --home / --config   >   环境变量 MIHOMO_BINARY / MIHOMO_HOME / MIHOMO_STARTUP_CONFIG
+   >   local.yaml 的 x-mihomoctl 段   >   运行中进程探测（/proc 的 -d/-f）   >   PATH 查找 bin
+```
+
+- `home`（`-d`）必须确定，cache/geo/provider 都在里面；
+- `config`（`-f`）缺省为 `<home>/config.yaml`；
+- 探测失败 → **直接报错，不下载、不写盘**（pre-check）；
+- local 与运行中进程不一致、或进程使用了自定义 `-f` → WARN 说明本次只影响运行中的实例。
+
+写入 local 的方式：
+
+```bash
+mihomoctl config set --bin /usr/local/bin/mihomo --home /etc/mihomo
+mihomoctl config set --config /data/custom.yaml   # 启动命令用了自定义 -f 时
+```
+
+`mihomoctl config show` 会打印当前解析出的 bin/home/config 及来源（local/flag/process/derived）。
+`MIHOMOCTL_NO_PROBE=1` 可关闭自动探测，只认 flag/env/local。
+
+### 首次接管启动配置
+
+第一次 `config apply` 会接管 `<home>/config.yaml`（或 `-f` 指定的文件）：
+提示确认后原地备份原文件，再建软链指向 `runtime.yaml`，随后 reload 生效。
+
+```
+mihomoctl config init
 mihomoctl config set --remote <订阅地址>
-mihomoctl config apply           # 提示接管 → y/N 确认
+mihomoctl config set --bin /usr/local/bin/mihomo --home /etc/mihomo   # 未运行时必须声明
+mihomoctl config apply            # 提示接管 → y/N 确认
 ```
 
-确认后流程固定为：写 runtime.yaml → 原文件原地备份（`config.yaml.bak-<时间>`）→ 建软链 → reload 生效。
-因为 runtime.yaml 先落地再建软链，不会出现软链指向空文件、mihomo 重启起不来的情况；
-之后的 apply 不再询问。
+先写 runtime.yaml 再建软链，所以不会出现软链指向空文件导致 mihomo 起不来的情况；
+之后的 apply 不再询问。默认就是软链；`--link-mode copy` 是显式选择，直接覆盖启动配置、不再询问。
 
-软链需要权限：Linux 写 `/etc` 需 root，Windows 需管理员或开发者模式。**不会静默降级**，
-失败时会提示二选一：
+软链需要权限：Linux 写 home 目录需 root，Windows 需管理员或开发者模式。**不会静默降级**，
+失败时提示二选一：
 
-1. 提权重跑（带入 `MIHOMOCTL_CONFIG_DIR`，sudo 后仍用同一套配置）：
+1. 提权重跑（带 `MIHOMOCTL_CONFIG_DIR`，sudo 后仍用同一套配置）：
    `sudo env MIHOMOCTL_CONFIG_DIR=<dir> mihomoctl config apply --yes`
 2. 改用复制方式写入原配置文件（保持原文件名，每次 apply 重写内容）：
    `mihomoctl config apply --link-mode copy`
 
-重复 apply 不必每次重新下载订阅：默认 10 分钟时间窗内直接复用已有 `runtime.yaml`，
-窗口外或订阅地址变化才重新拉取；`-f/--force` 忽略时间窗强制刷新。相关参数：
+重复 apply 不必每次重新下载订阅：默认 10 分钟时间窗内复用已有 `runtime.yaml`；
+只要 `local.yaml` 或订阅地址变化就会自动重建，`-f/--force` 忽略时间窗强制刷新。相关参数：
 
 ```
 mihomoctl config apply --yes                 # 非交互环境：自动确认接管
 mihomoctl config apply -f                    # 强制重新下载并重新装配
 mihomoctl config apply --max-age 0           # 禁用时间窗复用
-mihomoctl config apply --force-inbound        # 同时重建全部入站监听
+mihomoctl config apply --force-inbound       # 同时重建全部入站监听
 mihomoctl config apply --payload-only        # 只对当前进程生效，不动启动配置
 mihomoctl config apply --link-mode copy      # 复制模式（Windows / 无 root 时用）
-mihomoctl config link                        # 只做接管，打印需要执行的命令
-mihomoctl config link --run                  # 直接执行接管（需相应权限）
+mihomoctl config adopt                       # 只做接管（默认软链），打印需要执行的命令
+mihomoctl config adopt --run                 # 直接执行接管（需相应权限）
 ```
 
-mihomoctl 不管理 mihomo 的 service 文件，systemd / Windows 服务里的 `ExecStart` 不用改，
-只需启动配置路径指向 runtime.yaml 即可（默认路径或 `-f`/`-d` 指向的位置）。
+mihomoctl 不管理 mihomo 的 service；重启能否读到新配置取决于你的启动命令是否指向
+`<home>/config.yaml`（或接管后的 `-f` 文件）。
 
 ## 命令
 
@@ -207,8 +231,14 @@ mihomoctl config init [--force]             # 生成最小 local.yaml
 mihomoctl config set --remote <url>        # 也支持 --server / --secret（-p 交互式输入）
 mihomoctl config show                       # 展示当前 runtime.yaml（secret 脱敏）
 mihomoctl config apply [-f] [--max-age 10m] [--remote <url>] [--force-inbound] [--payload-only] [--yes] [--link-mode auto|symlink|copy]
-mihomoctl config link [--run] [--link-mode auto|symlink|copy]
-mihomoctl config rollback [备份文件] [--payload-only] [--force]
+mihomoctl config adopt [--run] [--bin --home --config] [--link-mode auto|symlink|copy]
+mihomoctl config rollback [备份文件] [--link-mode copy] [--payload-only]   # 回滚 runtime（默认最新备份）
+```
+
+`rollback` 默认只替换 `runtime.yaml`：软链会自动跟随，不需要其他动作。
+用 copy 方式接管的，回滚时同样加 `--link-mode copy`，才会一并改写启动配置。
+
+```bash
 ```
 
 ## 注意事项
