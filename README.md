@@ -46,6 +46,12 @@ local 配置保存在 `$XDG_CONFIG_HOME/mihomoctl/local.yaml`（默认 `~/.confi
 `config apply` 用 mihomo 自带的 `mihomo -t` 校验候选配置，校验失败只报错、不改文件也不 reload；
 生效后健康检查失败会自动回滚上一版 runtime（每个 apply 都会把上一版备份到 `backups/`，保留最近 5 份）。
 
+`bin` 只用来做 `mihomo -t` 校验（不参与启动），解析顺序是 local.yaml → 运行中的进程 → PATH：
+
+- local 指定或从运行中进程探测到：正常流程，不额外提示；
+- 回退到 PATH：`INFO: 校验使用 PATH 中的 mihomo: /usr/bin/mihomo v1.19.29`；
+- 都没有或不可执行：`WARN` 说明原因，并在校验阶段显示“已跳过”，流程继续。
+
 apply 会实时打印每个阶段（解析启动方式 / 下载订阅 / 合并 / 校验 / 写盘 / reload / 健康检查 / 接管）：
 终端里显示旋转点阵 spinner，完成后变 ✓/✗ 并附耗时（不足 0.1s 的不显示），最后给出一行结论
 （完成 / 部分完成 / 失败）与耗时汇总。
@@ -87,6 +93,10 @@ Windows：gsudo（本人为管理员）会沿用当前用户的环境，通常�
 - `home`（`-d`）必须确定，cache/geo/provider 都在里面；
 - `config`（`-f`）缺省为 `<home>/config.yaml`；
 - 探测失败 → **直接报错，不下载、不写盘**（pre-check）；
+- 进程探测：Linux 读 `/proc/<pid>/cmdline`；Windows 先走 WMI（`Get-CimInstance Win32_Process`，失败回退 `wmic`）拿 `ExecutablePath`/`CommandLine`，
+  读不到时（SYSTEM 服务的命令行需要管理员权限）改读**服务注册表里的启动命令**：直接注册的 `mihomo.exe` 解析它的参数，
+  WinSW 封装的 wrapper 则解析同目录 `<name>.xml` 的 `<arguments>`（`%BASE%` 展开为 wrapper 目录）；
+- 同一进程内只探测一次（Windows 起 PowerShell 有开销）；Scoop shim 会多一层进程，会自动选取带 `-d`/`-f` 的真实进程；
 - local 与运行中进程不一致、或进程使用了自定义 `-f` → WARN 说明本次只影响运行中的实例。
 
 写入 local 的方式：
@@ -97,7 +107,7 @@ mihomoctl config set --config /data/custom.yaml   # 启动命令用了自定义 
 ```
 
 `mihomoctl config show` 会打印当前解析出的 bin/home/config 及来源（local/flag/process/derived）。
-`MIHOMOCTL_NO_PROBE=1` 可关闭自动探测，只认 flag/env/local。
+`MIHOMOCTL_NO_PROBE=1` 可关闭**进程探测**（仍会回退到 PATH 查找校验器）。
 
 ### 首次接管启动配置
 
@@ -131,7 +141,7 @@ mihomoctl config apply -f                    # 强制重新下载并重新装配
 mihomoctl config apply --max-age 0           # 禁用时间窗复用
 mihomoctl config apply --timeout 120s        # reload 超时（默认 60s）
 mihomoctl config apply --force-inbound       # 同时重建全部入站监听
-mihomoctl config apply --payload-only        # 只对当前进程生效，不动启动配置
+mihomoctl config apply --payload-only        # 只让运行中的 mihomo 生效，不动启动配置
 mihomoctl config apply --link-mode copy      # 复制模式（Windows / 无 root 时用）
 mihomoctl config adopt                       # 只做接管（默认软链），打印需要执行的命令
 mihomoctl config adopt --run                 # 直接执行接管（需相应权限）

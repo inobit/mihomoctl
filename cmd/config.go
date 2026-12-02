@@ -221,7 +221,7 @@ Windows 需管理员或开发者模式）；权限不足时不会静默降级，
 --timeout       reload 超时（默认 60s）；超时不会立即回滚，先等待 mihomo 恢复响应
 -f, --force     忽略时间窗，强制重新下载并重新装配
 --force-inbound 同时重建全部入站监听（PUT /configs?force=true）
---payload-only  只对当前进程生效，不改动启动配置
+--payload-only  只让运行中的 mihomo 生效，不改动启动配置
 --link-mode     接管方式：auto（默认，仅软链）/ symlink / copy
 未配置 remote 时只用 local（会给出 WARN）；两者都没有则报错。校验失败只报错，不改变任何配置。`,
 	Args: cobra.NoArgs,
@@ -377,17 +377,37 @@ func printApplyResult(res *configctl.ApplyResult, applyErr error) {
 	case applyErr == nil:
 		ui.OK("完成：配置已生效")
 	case res.Applied:
-		ui.Warn("部分完成：配置已对当前进程生效，但启动配置未接管（重启后会失效）")
+		ui.Warn("部分完成：配置已对运行中的 mihomo 生效，但启动配置未接管（重启后仍是旧配置）")
 	default:
 		// 失败详情由调用方打印
 	}
 
+	if bin := validatorLine(res); bin != "" {
+		ui.Info("%s", bin)
+	}
 	if res.Backup != "" {
 		ui.Info("上一版备份: %s", res.Backup)
 	}
 	if len(res.Phases) > 0 {
 		ui.Info("耗时: %s", phaseSummary(res.Phases))
 	}
+}
+
+// validatorLine 只在“用 PATH 里的 mihomo 校验”时提示，
+// local 指定或从运行中进程探测到的校验器属于预期内，不额外打扰；
+// 校验器缺失/不可用/跳过则由 Warnings 以 WARN 输出。
+func validatorLine(res *configctl.ApplyResult) string {
+	if res.Target == nil || res.Target.Bin == "" {
+		return ""
+	}
+	if res.Target.Sources["bin"] != "path" {
+		return ""
+	}
+	version := ""
+	if res.Target.Version != "" {
+		version = " " + res.Target.Version
+	}
+	return fmt.Sprintf("校验使用 PATH 中的 mihomo: %s%s", res.Target.Bin, version)
 }
 
 // printLinkFailure 在软链失败时给出两条出路：提权重跑或改用复制模式。
@@ -431,7 +451,7 @@ func confirmTakeover(autoYes bool) func(*configctl.TakeoverPlan) bool {
 			return true
 		}
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
-			ui.Warn("非交互环境无法确认，本次跳过接管；需要接管请加 --yes，或只改当前进程用 --payload-only")
+			ui.Warn("非交互环境无法确认，本次跳过接管；需要接管请加 --yes，或只更新运行中的实例用 --payload-only")
 			return false
 		}
 		fmt.Print("    继续? [y/N]: ")
@@ -511,12 +531,12 @@ func init() {
 	configApplyCmd.Flags().Bool("force-inbound", false, "同时重建全部入站监听")
 	configApplyCmd.Flags().Duration("max-age", 10*time.Minute, "时间窗内复用已有 runtime，0 表示每次都重新拉取")
 	configApplyCmd.Flags().Duration("timeout", 60*time.Second, "reload 超时（配置大或 rule-provider 多时需要更久）")
-	configApplyCmd.Flags().Bool("payload-only", false, "只影响当前进程，不改动启动配置")
+	configApplyCmd.Flags().Bool("payload-only", false, "只让运行中的 mihomo 生效，不改动启动配置")
 	configApplyCmd.Flags().BoolP("yes", "y", false, "自动确认首次接管启动配置")
 	configApplyCmd.Flags().String("link-mode", "auto", "接管方式: auto|symlink|copy")
 	addTargetFlags(configApplyCmd)
 	configRollbackCmd.Flags().Bool("force", false, "同时重建全部入站监听")
-	configRollbackCmd.Flags().Bool("payload-only", false, "只影响当前进程，不改动启动配置")
+	configRollbackCmd.Flags().Bool("payload-only", false, "只让运行中的 mihomo 生效，不改动启动配置")
 	configRollbackCmd.Flags().String("link-mode", "", "同时按该方式改写启动配置（copy）；默认只回滚 runtime.yaml")
 	addTargetFlags(configRollbackCmd)
 

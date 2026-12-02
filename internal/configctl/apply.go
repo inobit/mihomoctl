@@ -32,7 +32,7 @@ type ApplyOptions struct {
 	Remote       string
 	Server       string
 	Secret       string
-	SkipTakeover bool                                          // 只对当前进程生效，不改动 mihomo 启动配置
+	SkipTakeover bool                                          // 只让运行中的 mihomo 生效，不改动启动配置
 	LinkMode     string                                        // auto（默认，仅软链）/ symlink / copy
 	Confirm      func(*TakeoverPlan) bool                      // 首次接管时的交互确认；nil 表示不自动接管
 	Overrides    Overrides                                     // 命令行对 bin/home/config 的临时覆盖
@@ -67,6 +67,17 @@ type ApplyResult struct {
 type phaseTracker struct {
 	opts   ApplyOptions
 	phases []PhaseTiming
+}
+
+// skip 记录一个被跳过的阶段（仍走进度回调，便于界面显示）。
+func (p *phaseTracker) skip(name string) {
+	if p.opts.OnPhase != nil {
+		p.opts.OnPhase(name)
+	}
+	p.phases = append(p.phases, PhaseTiming{Name: name})
+	if p.opts.OnPhaseDone != nil {
+		p.opts.OnPhaseDone(name, 0, nil)
+	}
 }
 
 func (p *phaseTracker) run(name string, fn func() error) error {
@@ -216,8 +227,10 @@ func Apply(opts ApplyOptions) (*ApplyResult, error) {
 		res.Warnings = append(res.Warnings, "runtime 未配置 secret，API 将无鉴权暴露")
 	}
 
-	// 校验守门：失败时磁盘与运行中的配置都保持原样。
-	if err := track.run("校验配置", func() error { return Validate(merged, target) }); err != nil {
+	// 校验守门：失败时磁盘与运行中的配置都保持原样；没有校验器时跳过但明确提示。
+	if target.Bin == "" {
+		track.skip("校验配置（已跳过：无 mihomo 可执行文件）")
+	} else if err := track.run("校验配置", func() error { return Validate(merged, target) }); err != nil {
 		finish()
 		return res, err
 	}
@@ -288,7 +301,7 @@ func Apply(opts ApplyOptions) (*ApplyResult, error) {
 
 	res.Applied = true
 
-	// 配置已生效后再接管启动配置：接管失败不影响当前进程，但会带着错误返回，
+	// 配置已生效后再接管启动配置：接管失败不影响运行中的 mihomo，但会带着错误返回，
 	// 让用户决定提权重试或改用复制方式。
 	takeoverErr := track.run("接管启动配置", func() error {
 		return takeover(res, opts, target.Config)
@@ -337,8 +350,8 @@ func takeover(res *ApplyResult, opts ApplyOptions, configPath string) error {
 	if opts.SkipTakeover {
 		if !StartupSynced(configPath) {
 			w := fmt.Sprintf("%s 与 runtime.yaml 未同步", configPath)
-			res.Warnings = append(res.Warnings, w+"（--payload-only：本次仅影响当前进程）")
-			res.NextStep = "runtime.yaml 已生成并对当前进程生效；想让重启也生效请执行 mihomoctl config apply（不带 --payload-only）"
+			res.Warnings = append(res.Warnings, w+"（--payload-only：本次只影响运行中的 mihomo）")
+			res.NextStep = "runtime.yaml 已生成并已让运行中的 mihomo 生效；想让重启也生效请执行 mihomoctl config apply（不带 --payload-only）"
 		}
 		return nil
 	}
@@ -357,7 +370,7 @@ func takeover(res *ApplyResult, opts ApplyOptions, configPath string) error {
 	}
 
 	if opts.Confirm == nil || !opts.Confirm(plan) {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("%s 未接管（已拒绝），本次只对当前进程生效，重启后会失效", plan.Target))
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s 未接管（已拒绝），本次只影响运行中的 mihomo，重启后仍是旧配置", plan.Target))
 		res.NextStep = "确认接管后可再次执行 mihomoctl config apply，或运行 mihomoctl config adopt"
 		return nil
 	}
@@ -402,8 +415,10 @@ func Rollback(file string, opts ApplyOptions) error {
 	if err != nil {
 		return err
 	}
-	if err := Validate(data, target); err != nil {
-		return err
+	if target.Bin != "" {
+		if err := Validate(data, target); err != nil {
+			return err
+		}
 	}
 	if err := writeFileAtomic(RuntimePath(), data, 0600); err != nil {
 		return err

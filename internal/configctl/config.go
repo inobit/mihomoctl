@@ -156,13 +156,21 @@ func (l *Local) Secret() string {
 }
 
 // Bin 返回 x-mihomoctl.bin（mihomo 可执行文件路径）。
-func (l *Local) Bin() string { return l.meta("bin") }
+func (l *Local) Bin() string { return l.mihomoMeta("bin") }
 
-// Home 返回 x-mihomoctl.home（mihomo 工作目录，对应 -d）。
-func (l *Local) Home() string { return l.meta("home") }
+// Home 返回 x-mihomoctl.mihomo.home（mihomo 工作目录，对应 -d）。
+func (l *Local) Home() string { return l.mihomoMeta("home") }
 
-// ConfigFile 返回 x-mihomoctl.config（启动配置，对应 -f）。
-func (l *Local) ConfigFile() string { return l.meta("config") }
+// ConfigFile 返回 x-mihomoctl.mihomo.config（启动配置，对应 -f）。
+func (l *Local) ConfigFile() string { return l.mihomoMeta("config") }
+
+// mihomoMeta 读取 x-mihomoctl.mihomo.<key>。
+func (l *Local) mihomoMeta(key string) string {
+	if l == nil || rootMap(l.Doc) == nil {
+		return ""
+	}
+	return getString(rootMap(l.Doc), metaKey, "mihomo", key)
+}
 
 func (l *Local) meta(key string) string {
 	if l == nil || rootMap(l.Doc) == nil {
@@ -172,16 +180,21 @@ func (l *Local) meta(key string) string {
 }
 
 // SetBin 写入可执行文件路径。
-func (l *Local) SetBin(v string) error { return l.setNested(metaKey, "bin", v) }
+func (l *Local) SetBin(v string) error { return l.setMihomo("bin", v) }
 
 // SetHome 写入工作目录。
-func (l *Local) SetHome(v string) error { return l.setNested(metaKey, "home", v) }
+func (l *Local) SetHome(v string) error { return l.setMihomo("home", v) }
 
 // SetConfigFile 写入启动配置路径。
-func (l *Local) SetConfigFile(v string) error { return l.setNested(metaKey, "config", v) }
+func (l *Local) SetConfigFile(v string) error { return l.setMihomo("config", v) }
+
+// setMihomo 写入 x-mihomoctl.mihomo.<key>。
+func (l *Local) setMihomo(key, value string) error {
+	return l.setNested(value, metaKey, "mihomo", key)
+}
 
 // SetRemote 写入订阅地址。
-func (l *Local) SetRemote(v string) error { return l.setNested(metaKey, "remote", v) }
+func (l *Local) SetRemote(v string) error { return l.setNested(v, metaKey, "remote") }
 
 // SetServer 写入 API 地址。
 func (l *Local) SetServer(v string) error { return l.setScalar("external-controller", v) }
@@ -201,7 +214,7 @@ func (l *Local) setScalar(key, value string) error {
 	return l.save()
 }
 
-func (l *Local) setNested(parent, key, value string) error {
+func (l *Local) setNested(value string, path ...string) error {
 	if l.Doc == nil {
 		l.Doc = &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
 	}
@@ -219,7 +232,21 @@ func (l *Local) setNested(parent, key, value string) error {
 	if sub.Kind != yaml.MappingNode {
 		sub.Kind, sub.Tag, sub.Content = yaml.MappingNode, "!!map", nil
 	}
-	setScalar(sub, key, value)
+	// 逐级下钻，最后一级写标量
+	for _, key := range path[1 : len(path)-1] {
+		child := keyIndex(sub, key)
+		if child < 0 {
+			sub.Content = append(sub.Content, scalarNode(key), &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"})
+			child = len(sub.Content) - 2
+		}
+		next := sub.Content[child+1]
+		if next.Kind != yaml.MappingNode {
+			next.Kind, next.Tag, next.Content = yaml.MappingNode, "!!map", nil
+			next.Anchor, next.Alias = "", nil
+		}
+		sub = next
+	}
+	setScalar(sub, path[len(path)-1], value)
 	return l.save()
 }
 

@@ -30,7 +30,7 @@ func TestApplyWithoutSources(t *testing.T) {
 	}
 }
 
-// 接管不再阻止 apply：启动配置未同步只是 WARN，本次仍对当前进程生效。
+// 接管不再阻止 apply：启动配置未同步只是 WARN，本次仍让运行中的 mihomo 生效。
 func TestApplyWithoutManagedStartupConfigWarns(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
