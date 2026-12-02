@@ -218,6 +218,7 @@ Windows 需管理员或开发者模式）；权限不足时不会静默降级，
   2) 加 --link-mode copy，把 runtime 内容复制到原配置文件（保持原文件名）
 
 --max-age       时间窗（默认 10m）：窗口内复用已有 runtime，不重新下载订阅
+--timeout       reload 超时（默认 60s）；超时不会立即回滚，先等待 mihomo 恢复响应
 -f, --force     忽略时间窗，强制重新下载并重新装配
 --force-inbound 同时重建全部入站监听（PUT /configs?force=true）
 --payload-only  只对当前进程生效，不改动启动配置
@@ -232,11 +233,15 @@ Windows 需管理员或开发者模式）；权限不足时不会静默降级，
 		autoYes, _ := cmd.Flags().GetBool("yes")
 		linkMode, _ := cmd.Flags().GetString("link-mode")
 		maxAge, _ := cmd.Flags().GetDuration("max-age")
+		timeout, _ := cmd.Flags().GetDuration("timeout")
 
 		res, err := configctl.Apply(configctl.ApplyOptions{
 			Force:        forceInbound,
 			Refresh:      refresh,
 			MaxAge:       maxAge,
+			Timeout:      timeout,
+			OnPhase:      phaseStart,
+			OnPhaseDone:  phaseDone,
 			Remote:       remote,
 			Server:       viper.GetString("server"),
 			Secret:       viper.GetString("secret"),
@@ -246,7 +251,7 @@ Windows 需管理员或开发者模式）；权限不足时不会静默降级，
 			Overrides:    targetOverrides(cmd),
 		})
 		if res != nil {
-			printApplyResult(res)
+			printApplyResult(res, err)
 		}
 		if err != nil {
 			var linkErr *configctl.LinkError
@@ -275,26 +280,120 @@ func addTargetFlags(cmd *cobra.Command) {
 	cmd.Flags().String("config", "", "mihomo 启动配置 -f（缺省 <home>/config.yaml）")
 }
 
-// printApplyResult 输出装配结果（错误路径也要把已产生的告警与结果打完）。
-func printApplyResult(res *configctl.ApplyResult) {
+// progressTTY 决定进度行是否用回车覆盖（仅在终端下）。
+var progressTTY = term.IsTerminal(int(os.Stderr.Fd()))
+
+// spinnerFrames 用方块点阵旋转，不用 emoji。
+var spinnerFrames = []string{"⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"}
+
+var activePhase *phaseSpinner
+
+type phaseSpinner struct {
+	stop chan struct{}
+	done chan struct{}
+}
+
+// phaseStart 在终端里起一个旋转指示，非终端只输出一行。
+func phaseStart(name string) {
+	stopSpinner()
+	if !progressTTY {
+		fmt.Fprintf(os.Stderr, "   ... %s\n", name)
+		return
+	}
+	sp := &phaseSpinner{stop: make(chan struct{}), done: make(chan struct{})}
+	go func() {
+		defer close(sp.done)
+		for i := 0; ; i++ {
+			select {
+			case <-sp.stop:
+				return
+			default:
+			}
+			fmt.Fprintf(os.Stderr, "\r\033[K   %s %s", spinnerFrames[i%len(spinnerFrames)], name)
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
+	activePhase = sp
+}
+
+// stopSpinner 停止并清掉当前进度行（确认提示前必须先停）。
+func stopSpinner() {
+	if activePhase == nil {
+		return
+	}
+	close(activePhase.stop)
+	<-activePhase.done
+	activePhase = nil
+	fmt.Fprint(os.Stderr, "\r\033[K")
+}
+
+// phaseDone 输出阶段结果，耗时不到 0.1s 的不显示，减少噪音。
+func phaseDone(name string, d time.Duration, err error) {
+	stopSpinner()
+	mark := "✓"
+	if err != nil {
+		mark = "✗"
+	}
+	fmt.Fprintf(os.Stderr, "   %s %s%s\n", mark, name, durationSuffix(d))
+}
+
+func durationSuffix(d time.Duration) string {
+	if d < 100*time.Millisecond {
+		return ""
+	}
+	return fmt.Sprintf(" (%.1fs)", d.Seconds())
+}
+
+// phaseSummary 只汇总 >=0.5s 的阶段，避免一堆 0.0s。
+func phaseSummary(phases []configctl.PhaseTiming) string {
+	var total time.Duration
+	var parts []string
+	for _, p := range phases {
+		total += p.Elapsed
+		if p.Elapsed < 500*time.Millisecond {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s %.1fs", p.Name, p.Elapsed.Seconds()))
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf("总计 %.1fs", total.Seconds())
+	}
+	return fmt.Sprintf("%s · 总计 %.1fs", strings.Join(parts, " · "), total.Seconds())
+}
+
+// printApplyResult 统一输出结果：先告警，再一行结论，最后细节。
+// applyErr 非空表示有阶段失败，结论要明确区分「配置已生效但接管失败」。
+func printApplyResult(res *configctl.ApplyResult, applyErr error) {
+	stopSpinner()
 	for _, w := range res.Warnings {
 		ui.Warn("%s", w)
 	}
-	ui.OK("已生成并生效: %s (来源: %s)", res.Runtime, res.Source)
+
+	switch {
+	case applyErr == nil && res.Takeover != "":
+		ui.OK("完成：配置已生效，启动配置已同步（%s）", takeoverLabel(res.Takeover))
+	case applyErr == nil && res.SkipTakeover:
+		ui.OK("完成：配置已生效（未接管启动配置）")
+	case applyErr == nil:
+		ui.OK("完成：配置已生效")
+	case res.Applied:
+		ui.Warn("部分完成：配置已对当前进程生效，但启动配置未接管（重启后会失效）")
+	default:
+		// 失败详情由调用方打印
+	}
+
 	if res.Backup != "" {
 		ui.Info("上一版备份: %s", res.Backup)
 	}
-	if res.Takeover != "" {
-		ui.OK("启动配置已同步: %s → %s（方式: %s）", res.TakeoverPath, res.Runtime, takeoverLabel(res.Takeover))
-	}
-	if res.NextStep != "" {
-		ui.Info("%s", res.NextStep)
+	if len(res.Phases) > 0 {
+		ui.Info("耗时: %s", phaseSummary(res.Phases))
 	}
 }
 
 // printLinkFailure 在软链失败时给出两条出路：提权重跑或改用复制模式。
 // base 为等价的自命令（如 config apply / config adopt）。
 func printLinkFailure(plan *configctl.TakeoverPlan, base, mode string) {
+	stopSpinner()
 	ui.Error("接管 %s 失败：需要写入权限", plan.Target)
 	fmt.Println("  1) 提权重跑（复用时间窗内的 runtime，不重复下载）:")
 	fmt.Println("      " + sudoCommand(base))
@@ -320,8 +419,9 @@ func sudoCommand(base string) string {
 // confirmTakeover 返回接管确认回调；非交互终端下需要 --yes 才会自动同意。
 func confirmTakeover(autoYes bool) func(*configctl.TakeoverPlan) bool {
 	return func(plan *configctl.TakeoverPlan) bool {
+		stopSpinner()
 		fmt.Println()
-		ui.Info("首次接管 mihomo 启动配置：")
+		ui.Info("接管 mihomo 启动配置：")
 		for _, line := range plan.Summary() {
 			fmt.Println("    " + line)
 		}
@@ -389,7 +489,7 @@ var configRollbackCmd = &cobra.Command{
 			ui.Error("回滚失败: %v", err)
 			os.Exit(1)
 		}
-		ui.OK("已回滚 %s 并生效", configctl.RuntimePath())
+		ui.OK("完成：已回滚 %s 并生效", configctl.RuntimePath())
 	},
 }
 
@@ -409,6 +509,7 @@ func init() {
 	configApplyCmd.Flags().BoolP("force", "f", false, "强制重新下载订阅并重新装配（忽略时间窗）")
 	configApplyCmd.Flags().Bool("force-inbound", false, "同时重建全部入站监听")
 	configApplyCmd.Flags().Duration("max-age", 10*time.Minute, "时间窗内复用已有 runtime，0 表示每次都重新拉取")
+	configApplyCmd.Flags().Duration("timeout", 60*time.Second, "reload 超时（配置大或 rule-provider 多时需要更久）")
 	configApplyCmd.Flags().Bool("payload-only", false, "只影响当前进程，不改动启动配置")
 	configApplyCmd.Flags().BoolP("yes", "y", false, "自动确认首次接管启动配置")
 	configApplyCmd.Flags().String("link-mode", "auto", "接管方式: auto|symlink|copy")

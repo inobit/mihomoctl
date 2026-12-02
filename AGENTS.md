@@ -49,6 +49,7 @@ mihomoctl/
 - 启动方式解析（`target.go`）：`ResolveTarget` 按 flag > env > local(`x-mihomoctl.bin/home/config`) > 进程(/proc -d/-f) > PATH 取；缺 bin/home 或 bin 不可执行 → 直接报错（pre-check，不下载不写盘）；`config` 缺省 `<home>/config.yaml`；`MIHOMOCTL_NO_PROBE=1` 关闭探测
 - 接管启动配置（`takeover.go`，命令名 `config adopt`）：`PlanTakeover(config)` 判定 Already/Missing/File/Symlink/CopyManaged，`Execute` 默认只试软链，权限不足返回 `LinkError`（**不静默降级**，由 cmd 提示提权或 `--link-mode copy`）；copy 模式由 flag 显式触发，不询问；必须**先写 runtime.yaml 再接管**，否则软链指向空文件会让 mihomo 起不来
 - `rollback` 默认只回滚 runtime.yaml（软链自动跟随）；显式 `--link-mode copy` 才用 `WriteStartup` 改写启动配置。不再用状态文件判断模式
+- apply 分阶段执行并通过 `OnPhase/OnPhaseDone` 回调输出进度与耗时（`PhaseTiming`）；reload 超时（`--timeout`，默认 60s）不立即回滚，先用 `waitReady` 轮询确认服务是否恢复
 - `build.go` 记录构建时间/来源/订阅地址/local.yaml 指纹：时间窗（`--max-age`，默认 10m）内且 local 未变才复用 runtime，`-f` 强制刷新；`--force-inbound` 才是 PUT /configs?force=true
 - 首次 `config apply` 会交互确认接管（`y/N`），备份原文件后建软链；之后 apply 不再询问；非交互环境需 `--yes`，只想改当前进程用 `--payload-only`
 - `config adopt` 只做接管（默认软链，`--link-mode copy` 直接覆盖）：默认打印命令，`--run` 才写入；`MIHOMOCTL_CONFIG_DIR` 可显式指定配置目录（sudo 提权后复用同一套配置）

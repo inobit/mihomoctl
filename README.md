@@ -46,6 +46,12 @@ local 配置保存在 `$XDG_CONFIG_HOME/mihomoctl/local.yaml`（默认 `~/.confi
 `config apply` 用 mihomo 自带的 `mihomo -t` 校验候选配置，校验失败只报错、不改文件也不 reload；
 生效后健康检查失败会自动回滚上一版 runtime（每个 apply 都会把上一版备份到 `backups/`，保留最近 5 份）。
 
+apply 会实时打印每个阶段（解析启动方式 / 下载订阅 / 合并 / 校验 / 写盘 / reload / 健康检查 / 接管）：
+终端里显示旋转点阵 spinner，完成后变 ✓/✗ 并附耗时（不足 0.1s 的不显示），最后给出一行结论
+（完成 / 部分完成 / 失败）与耗时汇总。
+reload 默认超时 60s（`--timeout` 可调）：超时后不会立刻回滚，而是先轮询 API 等待 mihomo 恢复响应，
+恢复则按成功处理并给出 WARN（配置大、rule-provider 多时 mihomo 应用本身就很慢）。
+
 环境变量覆盖：`MIHOMO_SERVER` / `MIHOMO_SECRET` / `MIHOMO_REMOTE` / `MIHOMO_BINARY` / `MIHOMO_HOME` / `MIHOMO_STARTUP_CONFIG`。
 
 ### 启动方式（bin / home / config）
@@ -102,6 +108,7 @@ mihomoctl config apply            # 提示接管 → y/N 确认
 mihomoctl config apply --yes                 # 非交互环境：自动确认接管
 mihomoctl config apply -f                    # 强制重新下载并重新装配
 mihomoctl config apply --max-age 0           # 禁用时间窗复用
+mihomoctl config apply --timeout 120s        # reload 超时（默认 60s）
 mihomoctl config apply --force-inbound       # 同时重建全部入站监听
 mihomoctl config apply --payload-only        # 只对当前进程生效，不动启动配置
 mihomoctl config apply --link-mode copy      # 复制模式（Windows / 无 root 时用）

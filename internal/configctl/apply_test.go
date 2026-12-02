@@ -1,6 +1,9 @@
 package configctl
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,5 +57,23 @@ func TestValidateWithMihomoBinary(t *testing.T) {
 `)
 	if err := Validate(bad, target); err == nil {
 		t.Fatal("重复节点名应校验失败")
+	}
+}
+
+func TestIsTimeoutErr(t *testing.T) {
+	cases := []struct {
+		err  error
+		want bool
+	}{
+		{context.DeadlineExceeded, true},
+		{fmt.Errorf("request failed: %w", context.DeadlineExceeded), true},
+		{errors.New("context deadline exceeded (Client.Timeout exceeded while awaiting headers)"), true},
+		{errors.New("API error (400): bad config"), false},
+		{nil, false},
+	}
+	for _, c := range cases {
+		if got := isTimeoutErr(c.err); got != c.want {
+			t.Errorf("isTimeoutErr(%v) = %v, want %v", c.err, got, c.want)
+		}
 	}
 }
