@@ -57,6 +57,9 @@ type connectionModel struct {
 	quitting bool
 
 	autoRefresh bool
+
+	query   string
+	editing bool
 }
 
 func ConnectionList(c *client.Client) error {
@@ -120,10 +123,36 @@ func (m *connectionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *connectionModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.editing {
+		return m.handleSearchKey(msg)
+	}
+
+	// 一次收到多个字符时（粘贴或快速输入），首个字符是 "/" 也要进入搜索。
+	if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 && msg.Runes[0] == '/' {
+		m.editing = true
+		m.query += string(msg.Runes[1:])
+		m.resetCursor()
+		return m, nil
+	}
+
 	switch msg.String() {
-	case "q", "esc", "ctrl+c":
+	case "q", "ctrl+c":
 		m.quitting = true
 		return m, tea.Quit
+
+	case "esc":
+		// 有搜索时先清空搜索，再按一次才退出
+		if m.query != "" {
+			m.query = ""
+			m.resetCursor()
+			return m, nil
+		}
+		m.quitting = true
+		return m, tea.Quit
+
+	case "/":
+		m.editing = true
+		return m, nil
 
 	case "r":
 		return m, m.fetchData()
@@ -170,6 +199,113 @@ func (m *connectionModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// handleSearchKey 处理搜索输入：实时过滤，Enter 保留结果，Esc 清空。
+func (m *connectionModel) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.editing = false
+		m.query = ""
+		m.resetCursor()
+		return m, nil
+	case "enter":
+		m.editing = false
+		return m, nil
+	case "ctrl+u":
+		m.query = ""
+		m.resetCursor()
+		return m, nil
+	case " ", "space":
+		m.query += " "
+		m.resetCursor()
+		return m, nil
+	case "backspace", "delete":
+		if r := []rune(m.query); len(r) > 0 {
+			m.query = string(r[:len(r)-1])
+			m.resetCursor()
+		}
+		return m, nil
+	}
+	if msg.Type == tea.KeyRunes {
+		m.query += msg.String()
+		m.resetCursor()
+	}
+	return m, nil
+}
+
+// matchTerms 空格分词 AND 匹配，大小写不敏感。
+func matchTerms(fields []string, query string) bool {
+	terms := strings.Fields(strings.ToLower(query))
+	if len(terms) == 0 {
+		return true
+	}
+	hay := strings.ToLower(strings.Join(fields, " "))
+	for _, t := range terms {
+		if !strings.Contains(hay, t) {
+			return false
+		}
+	}
+	return true
+}
+
+// connMatches 按界面上展示的所有列匹配（ID / 来源 / 目标 / 链路），
+// 目标额外带上 ip:port，便于按端口检索。
+func connMatches(c model.ConnectionItem, query string) bool {
+	fields := []string{
+		c.ID,
+		fmt.Sprintf("%s:%s", c.Metadata.SourceIP, c.Metadata.SourcePort),
+		connDestination(c),
+		fmt.Sprintf("%s:%s", c.Metadata.DestinationIP, c.Metadata.DestinationPort),
+		joinConnChains(c.Chains),
+	}
+	return matchTerms(fields, query)
+}
+
+// policyMatches 按策略视图的列匹配：类型 / 名称 / 连接数 / 策略链路。
+func policyMatches(st policyStat, query string) bool {
+	mark := "节点"
+	if st.IsGroup {
+		mark = "组"
+	}
+	fields := []string{mark, st.Name, fmt.Sprintf("%d", st.Count), joinConnChains(st.Sample)}
+	return matchTerms(fields, query)
+}
+
+func (m *connectionModel) visibleConns() []model.ConnectionItem {
+	if strings.TrimSpace(m.query) == "" {
+		return m.conns
+	}
+	out := make([]model.ConnectionItem, 0, len(m.conns))
+	for _, c := range m.conns {
+		if connMatches(c, m.query) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (m *connectionModel) visiblePolicies() []policyStat {
+	if strings.TrimSpace(m.query) == "" {
+		return m.policies
+	}
+	out := make([]policyStat, 0, len(m.policies))
+	for _, st := range m.policies {
+		if policyMatches(st, m.query) {
+			out = append(out, st)
+		}
+	}
+	return out
+}
+
+// resetCursor 过滤条件变化后把光标拉回有效范围。
+func (m *connectionModel) resetCursor() {
+	if m.connCursor >= len(m.visibleConns()) {
+		m.connCursor = 0
+	}
+	if m.policyCursor >= len(m.visiblePolicies()) {
+		m.policyCursor = 0
+	}
+}
+
 func (m *connectionModel) moveCursor(delta int) {
 	n := m.currentLen()
 	if n == 0 {
@@ -188,9 +324,9 @@ func (m *connectionModel) moveCursor(delta int) {
 
 func (m *connectionModel) currentLen() int {
 	if m.mode == viewPolicies {
-		return len(m.policies)
+		return len(m.visiblePolicies())
 	}
-	return len(m.conns)
+	return len(m.visibleConns())
 }
 
 func (m *connectionModel) currentCursor() int {
@@ -210,17 +346,19 @@ func (m *connectionModel) setCursor(cur int) {
 
 func (m *connectionModel) closeSelected() (tea.Model, tea.Cmd) {
 	if m.mode == viewPolicies {
-		if m.policyCursor >= len(m.policies) {
+		pols := m.visiblePolicies()
+		if m.policyCursor >= len(pols) {
 			return m, nil
 		}
-		st := m.policies[m.policyCursor]
+		st := pols[m.policyCursor]
 		if len(st.IDs) == 0 {
 			return m, nil
 		}
 		return m, m.closePolicyConnections(st.IDs)
 	}
-	if m.connCursor < len(m.conns) {
-		return m, m.closeConnection(m.conns[m.connCursor].ID)
+	conns := m.visibleConns()
+	if m.connCursor < len(conns) {
+		return m, m.closeConnection(conns[m.connCursor].ID)
 	}
 	return m, nil
 }
@@ -400,10 +538,10 @@ func (m *connectionModel) View() string {
 
 	if m.mode == viewPolicies {
 		b.WriteString(fmt.Sprintf("按策略聚合 (%d 条连接 / %d 个策略)   自动刷新: %s (%ds)",
-			len(m.conns), len(m.policies), autoStatus, autoRefreshInterval/time.Second))
+			len(m.conns), len(m.visiblePolicies()), autoStatus, autoRefreshInterval/time.Second))
 	} else {
-		b.WriteString(fmt.Sprintf("活跃连接 (%d)   自动刷新: %s (%ds)",
-			len(m.conns), autoStatus, autoRefreshInterval/time.Second))
+		b.WriteString(fmt.Sprintf("活跃连接 (%d/%d)   自动刷新: %s (%ds)",
+			len(m.visibleConns()), len(m.conns), autoStatus, autoRefreshInterval/time.Second))
 	}
 	b.WriteString("\n")
 	b.WriteString(dividerStyle.Render(strings.Repeat("─", width)))
@@ -422,33 +560,54 @@ func (m *connectionModel) View() string {
 
 	if m.mode == viewPolicies {
 		m.writePolicies(&b, width, height)
-		b.WriteString(hintStyle.Render("r 刷新  •  a 自动刷新  •  d 断开该策略全部连接  •  D 关闭全部  •  Tab 返回连接列表  •  ↑↓/jk 导航  •  Esc 退出"))
+		b.WriteString(hintStyle.Render("r 刷新  •  a 自动刷新  •  d 断开该策略全部连接  •  D 关闭全部  •  Tab 返回连接列表  •  ↑↓/jk 导航  •  / 搜索"))
+		b.WriteString("\n")
+		b.WriteString(m.searchLine())
 		return b.String()
 	}
 
 	m.writeConnections(&b, width, height)
-	b.WriteString(hintStyle.Render("r 刷新  •  a 自动刷新  •  d 关闭选中  •  D 关闭全部  •  Tab 按策略聚合  •  ↑↓/jk 导航  •  Esc 退出"))
+	b.WriteString(hintStyle.Render("r 刷新  •  a 自动刷新  •  d 关闭选中  •  D 关闭全部  •  Tab 按策略聚合  •  ↑↓/jk 导航  •  / 搜索"))
+	b.WriteString("\n")
+	b.WriteString(m.searchLine())
 	return b.String()
 }
 
+// searchLine 底部搜索状态行。
+func (m *connectionModel) searchLine() string {
+	switch {
+	case m.editing:
+		return activeStyle.Render("/ " + m.query + "▋")
+	case m.query != "":
+		return hintStyle.Render("/ " + m.query + "（Esc 清除）")
+	default:
+		return hintStyle.Render("/ 搜索（空格分隔多个词，匹配所有列；Esc 退出）")
+	}
+}
+
 // 连接列表固定行：空行 + 标题 + 分隔线 + 表头 + 底部提示
-const connFixedLines = 5
+const connFixedLines = 6
 
 func (m *connectionModel) writeConnections(b *strings.Builder, width, height int) {
-	if len(m.conns) == 0 {
-		b.WriteString(hintStyle.Render("  无活跃连接"))
+	conns := m.visibleConns()
+	if len(conns) == 0 {
+		if m.query != "" {
+			b.WriteString(hintStyle.Render("  没有匹配的连接"))
+		} else {
+			b.WriteString(hintStyle.Render("  无活跃连接"))
+		}
 		b.WriteString("\n")
 		return
 	}
 
-	srcW, dstW, chainW := connColumnWidths(m.conns, width)
+	srcW, dstW, chainW := connColumnWidths(conns, width)
 
 	b.WriteString(hintStyle.Render("  " + padDisplay("ID", 6) + "  " +
 		padDisplay("来源", srcW) + "  " + padDisplay("目标", dstW) + "  " + truncateDisplay("链路", chainW)))
 	b.WriteString("\n")
 
-	rows := make([]string, len(m.conns))
-	for i, c := range m.conns {
+	rows := make([]string, len(conns))
+	for i, c := range conns {
 		id := c.ID
 		if len(id) > 6 {
 			id = id[:6]
@@ -513,13 +672,18 @@ func (m *connectionModel) writePolicies(b *strings.Builder, width, height int) {
 		b.WriteString("\n")
 		return
 	}
-	if len(m.policies) == 0 {
-		b.WriteString(hintStyle.Render("  无经过策略的活跃连接"))
+	policies := m.visiblePolicies()
+	if len(policies) == 0 {
+		if m.query != "" {
+			b.WriteString(hintStyle.Render("  没有匹配的策略"))
+		} else {
+			b.WriteString(hintStyle.Render("  无经过策略的活跃连接"))
+		}
 		b.WriteString("\n")
 		return
 	}
 
-	nameW, chainW := policyColumnWidths(m.policies, width)
+	nameW, chainW := policyColumnWidths(policies, width)
 	const markW, countW = 8, 6
 
 	b.WriteString(hintStyle.Render(
@@ -527,8 +691,8 @@ func (m *connectionModel) writePolicies(b *strings.Builder, width, height int) {
 			padLeftDisplay("连接数", countW) + "  " + truncateDisplay("策略链路", chainW)))
 	b.WriteString("\n")
 
-	rows := make([]string, len(m.policies))
-	for i, st := range m.policies {
+	rows := make([]string, len(policies))
+	for i, st := range policies {
 		mark := "节点"
 		if st.IsGroup {
 			if st.Intermediate {

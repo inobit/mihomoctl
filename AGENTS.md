@@ -40,7 +40,7 @@ mihomoctl/
         ├── interact.go       # 策略组/节点选择与测速触发
         ├── selector.go       # SelectModel 通用选择器（bubbletea, t 测速）
         ├── progress.go       # RunTasks 通用并发任务进度
-        ├── connection.go     # connectionModel 连接列表 TUI
+        ├── connection.go     # connectionModel 连接列表 TUI（/ 搜索、按策略聚合）
         └── log.go            # 日志 TUI（/ 搜索、空格分词 AND、跨所有列）
 ```
 

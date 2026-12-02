@@ -171,6 +171,10 @@ func (m *logModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.query = ""
 			m.rebuildFiltered()
 			return m, nil
+		case " ", "space":
+			m.query += " "
+			m.rebuildFiltered()
+			return m, nil
 		case "backspace", "delete":
 			runes := []rune(m.query)
 			if len(runes) > 0 {
@@ -185,6 +189,14 @@ func (m *logModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+	}
+
+	// 一次收到多个字符时（粘贴或快速输入），首个字符是 "/" 也要进入搜索。
+	if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 && msg.Runes[0] == '/' {
+		m.editing = true
+		m.query += string(msg.Runes[1:])
+		m.rebuildFiltered()
+		return m, nil
 	}
 
 	switch msg.String() {
