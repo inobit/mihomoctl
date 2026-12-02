@@ -4,8 +4,8 @@ package model
 type GroupInfo struct {
 	Name string   `json:"name"`
 	Type string   `json:"type"`
-	Now  string   `json:"now"`  // 当前选中节点
-	All  []string `json:"all"`  // 该组内所有节点名
+	Now  string   `json:"now"` // 当前选中节点
+	All  []string `json:"all"` // 该组内所有节点名
 	UDP  bool     `json:"udp"`
 }
 
@@ -30,6 +30,17 @@ type ProxyInfo struct {
 	UDP     bool           `json:"udp"`
 }
 
+// ProxiesResponse GET /proxies 返回
+type ProxiesResponse struct {
+	Proxies map[string]ProxyInfo `json:"proxies"`
+}
+
+// VersionInfo GET /version 返回
+type VersionInfo struct {
+	Version string `json:"version"`
+	Meta    bool   `json:"meta"`
+}
+
 // SwitchRequest PUT /proxies/:name 请求体
 type SwitchRequest struct {
 	Name string `json:"name"`
@@ -49,14 +60,21 @@ type SpeedTestResult struct {
 
 // ConfigInfo GET /configs 返回
 type ConfigInfo struct {
-	Mode      string     `json:"mode"`
-	Port      int        `json:"port"`
-	SocksPort int        `json:"socks-port"`
-	MixedPort int        `json:"mixed-port"`
-	AllowLan  bool       `json:"allow-lan"`
-	LogLevel  string     `json:"log-level"`
-	IPv6      bool       `json:"ipv6"`
-	Tun       *TunConfig `json:"tun,omitempty"`
+	Mode          string     `json:"mode"`
+	Port          int        `json:"port"`
+	SocksPort     int        `json:"socks-port"`
+	MixedPort     int        `json:"mixed-port"`
+	RedirPort     int        `json:"redir-port"`
+	TProxyPort    int        `json:"tproxy-port"`
+	AllowLan      bool       `json:"allow-lan"`
+	BindAddress   string     `json:"bind-address"`
+	LogLevel      string     `json:"log-level"`
+	IPv6          bool       `json:"ipv6"`
+	Sniffing      bool       `json:"sniffing"`
+	TCPConcurrent bool       `json:"tcp-concurrent"`
+	FindProcess   string     `json:"find-process-mode"`
+	InterfaceName string     `json:"interface-name"`
+	Tun           *TunConfig `json:"tun,omitempty"`
 }
 
 // TunConfig GET /configs 中 tun 字段（只取展示用字段）
@@ -91,25 +109,25 @@ type MemoryInfo struct {
 
 // ConnectionItem 单条连接信息
 type ConnectionItem struct {
-	ID       string         `json:"id"`
-	Metadata ConnectionMeta `json:"metadata"`
-	Upload   int64          `json:"upload"`
-	Download int64          `json:"download"`
-	Start    string         `json:"start"`
-	Chains   []string       `json:"chains"`
-	Rule     string         `json:"rule"`
-	RulePayload string      `json:"rulePayload"`
+	ID          string         `json:"id"`
+	Metadata    ConnectionMeta `json:"metadata"`
+	Upload      int64          `json:"upload"`
+	Download    int64          `json:"download"`
+	Start       string         `json:"start"`
+	Chains      []string       `json:"chains"`
+	Rule        string         `json:"rule"`
+	RulePayload string         `json:"rulePayload"`
 }
 
 // ConnectionMeta 连接元数据
 type ConnectionMeta struct {
-	Network    string `json:"network"`
-	Type       string `json:"type"`
-	SourceIP   string `json:"sourceIP"`
-	SourcePort string `json:"sourcePort"`
+	Network         string `json:"network"`
+	Type            string `json:"type"`
+	SourceIP        string `json:"sourceIP"`
+	SourcePort      string `json:"sourcePort"`
 	DestinationIP   string `json:"destinationIP"`
 	DestinationPort string `json:"destinationPort"`
-	Host       string `json:"host"`
+	Host            string `json:"host"`
 }
 
 // ConnectionsResponse GET /connections 返回
@@ -135,14 +153,14 @@ type RulesResponse struct {
 
 // ProviderInfo GET /providers/proxies 与 GET /providers/rules 中的单个 provider（两处字段取并集）
 type ProviderInfo struct {
-	Name        string   `json:"name"`
-	Type        string   `json:"type"`
-	VehicleType string   `json:"vehicleType"`
-	UpdatedAt   string   `json:"updatedAt,omitempty"`
-	Proxies     []any    `json:"proxies,omitempty"`  // 仅 proxy provider，用于计数
-	TestURL     string   `json:"testUrl,omitempty"`  // 仅 proxy provider
-	Behavior    string   `json:"behavior,omitempty"` // 仅 rule provider
-	RuleCount   int      `json:"ruleCount,omitempty"`
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	VehicleType string `json:"vehicleType"`
+	UpdatedAt   string `json:"updatedAt,omitempty"`
+	Proxies     []any  `json:"proxies,omitempty"`  // 仅 proxy provider，用于计数
+	TestURL     string `json:"testUrl,omitempty"`  // 仅 proxy provider
+	Behavior    string `json:"behavior,omitempty"` // 仅 rule provider
+	RuleCount   int    `json:"ruleCount,omitempty"`
 }
 
 // ProvidersResponse GET /providers/proxies 与 GET /providers/rules 返回

@@ -93,6 +93,36 @@ func (c *Client) GetGroups() ([]model.GroupInfo, error) {
 	return result.Proxies, nil
 }
 
+// GetVersion GET /version
+func (c *Client) GetVersion() (*model.VersionInfo, error) {
+	resp, err := c.doRequest("GET", "/version", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	var v model.VersionInfo
+	if err := json.NewDecoder(resp.Body).Decode(&v); err != nil {
+		return nil, fmt.Errorf("decode response: %w", err)
+	}
+	return &v, nil
+}
+
+// GetProxies GET /proxies 返回全部代理与策略组
+func (c *Client) GetProxies() (map[string]model.ProxyInfo, error) {
+	resp, err := c.doRequest("GET", "/proxies", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	var out model.ProxiesResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode response: %w", err)
+	}
+	return out.Proxies, nil
+}
+
 func (c *Client) GetProxy(name string) (*model.ProxyInfo, error) {
 	resp, err := c.doRequest("GET", "/proxies/"+url.PathEscape(name), nil)
 	if err != nil {

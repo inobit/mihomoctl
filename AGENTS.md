@@ -16,7 +16,7 @@ mihomoctl/
 │   ├── group.go              # group：交互式策略组 → 节点
 │   ├── config.go             # config init/set/show/adopt/apply/rollback
 │   ├── mode.go               # mode / mode set + newClient() 工厂
-│   ├── status.go             # status（无参复用）
+│   ├── status.go             # status 一次性输出；无参走常驻面板（--once 关闭，--interval 默认 5s）
 │   ├── connection.go         # connection list + switch <group> <node>
 │   ├── log.go                # log（TTY 进 TUI，非 TTY 流式输出）
 │   ├── dns.go                # dns flush
@@ -35,6 +35,7 @@ mihomoctl/
     │   ├── build.go         # 时间窗复用的构建记录
     │   ├── target.go         # 解析 bin/home/config（flag>env>local>进程>PATH）
     │   └── util.go           # 原子写文件
+    ├── status/status.go      # 状态采集与面板渲染（一次性/常驻共用）
     ├── ui/messages.go        # INFO/WARN/ERROR/OK 前缀与 TTY 着色
     └── interact/
         ├── interact.go       # 策略组/节点选择与测速触发
@@ -55,6 +56,8 @@ mihomoctl/
 - `config adopt` 只做接管（默认软链，`--link-mode copy` 直接覆盖）：默认打印命令，`--run` 才写入；`MIHOMOCTL_CONFIG_DIR` 可显式指定配置目录（sudo 提权后复用同一套配置）
 - `internal/interact` 负责所有 bubbletea 交互，`selector.go:Update` 处理 `speedTestResultMsg`，日志过滤在 `log.go:logMatches`
 - 提示统一走 `internal/ui`；表格/配置正文不加前缀，`NO_COLOR=1` 可关闭颜色
+- 状态面板（`internal/status`）用原生 ANSI + 手绘边框，不依赖 lipgloss（其背景色查询在部分终端会挂起）；宽度按 runewidth 计算，CJK/ANSI 都有对应 helper 与测试
+- `mihomoctl` 无参默认进入常驻面板（`internal/interact/dashboard.go`）；`--once` 一次性输出，`--interval` 控制刷新（默认 5s），`status` 子命令等价于一次性
 - 需要「多条慢操作并行 + 进度」时用 `interact.RunTasks(tasks, opts)`，不要另写 spinner
 
 ## 常用命令
@@ -64,7 +67,7 @@ make / make linux / make windows / make all  # 构建（默认当前环境）
 go test ./...                 # 测试
 go vet ./...                  # 检查
 
-./mihomoctl                   # 状态概览（等同 status）
+./mihomoctl                   # 常驻状态面板（--once 只输出一次）
 ./mihomoctl group             # 交互式：选策略组 → 选节点（t 测速）
 ./mihomoctl config init       # 生成 local.yaml
 ./mihomoctl config set --remote <url>        # 也支持 --server/--secret/--bin/--home/--config

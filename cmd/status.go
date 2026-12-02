@@ -4,64 +4,59 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/inobit/mihomoctl/internal/interact"
+	"github.com/inobit/mihomoctl/internal/status"
 	"github.com/inobit/mihomoctl/internal/ui"
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+	"golang.org/x/term"
 )
 
 var statusCmd = &cobra.Command{
 	Use:   "status",
 	Short: "查看运行状态概览",
-	Long:  `一键查看 Mihomo 当前模式、流量速率、内存使用和活跃连接数。`,
-	Run:   runStatus,
+	Long: `以面板形式查看 Mihomo 运行状态：流量、连接、内存、入口端口、网络开关、节点与规则规模。
+
+默认（无参数运行 mihomoctl）是类似 top 的常驻面板，用 --interval 控制刷新频率；
+加 --once 或使用本命令则只输出一次。`,
+	Run: runStatusOnce,
 }
 
-// runStatus 同时供 status 子命令与无参启动使用。
-func runStatus(cmd *cobra.Command, args []string) {
+// runStatusOnce 输出一次状态面板并退出。
+func runStatusOnce(cmd *cobra.Command, args []string) {
 	c := newClient()
-
-	cfg, err := c.GetConfig()
-	if err != nil {
-		ui.Error("获取配置失败: %v", err)
+	if _, err := c.GetConfig(); err != nil {
+		ui.Error("连接 mihomo API 失败: %v", err)
 		os.Exit(1)
 	}
 
-	traffic, err := c.GetTraffic()
-	if err != nil {
-		ui.Error("获取流量失败: %v", err)
-		os.Exit(1)
-	}
+	status.SetController(viper.GetString("server"))
+	snap := status.Collect(c)
 
-	mem, err := c.GetMemory()
-	if err != nil {
-		ui.Error("获取内存失败: %v", err)
-		os.Exit(1)
+	width := 0
+	color := term.IsTerminal(int(os.Stdout.Fd())) && os.Getenv("NO_COLOR") == ""
+	if w, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil {
+		width = w
 	}
-
-	conns, err := c.GetConnections()
-	if err != nil {
-		ui.Error("获取连接失败: %v", err)
-		os.Exit(1)
-	}
-
-	fmt.Printf("Mode: %s    LogLevel: %s\n", cfg.Mode, cfg.LogLevel)
-	fmt.Printf("↑ %s  ↓ %s\n", formatBytes(float64(traffic.Up)), formatBytes(float64(traffic.Down)))
-	fmt.Printf("Total ↑ %s  ↓ %s\n", formatBytes(float64(traffic.UpTotal)), formatBytes(float64(traffic.DownTotal)))
-	fmt.Printf("Memory: %s    Active Connections: %d\n", formatBytes(float64(mem.Inuse)), len(conns.Connections))
+	fmt.Print(status.Render(snap, width, color))
 }
 
-func formatBytes(b float64) string {
-	const unit = 1024
-	if b < unit {
-		return fmt.Sprintf("%.0f B", b)
+// runDashboard 常驻刷新（类似 top）。
+func runDashboard(cmd *cobra.Command, args []string) {
+	interval, _ := cmd.Flags().GetDuration("interval")
+	if interval <= 0 {
+		interval = defaultRefreshInterval
 	}
-	div, exp := float64(unit), 0
-	for n := b / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %cB", b/div, "KMGTPE"[exp])
-}
 
-func init() {
-	rootCmd.AddCommand(statusCmd)
+	c := newClient()
+	if _, err := c.GetConfig(); err != nil {
+		ui.Error("连接 mihomo API 失败: %v", err)
+		os.Exit(1)
+	}
+
+	status.SetController(viper.GetString("server"))
+	if err := interact.Dashboard(c, interval); err != nil {
+		ui.Error("%v", err)
+		os.Exit(1)
+	}
 }

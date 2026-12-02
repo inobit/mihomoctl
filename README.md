@@ -170,9 +170,26 @@ mihomoctl switch "<policy A>" "<policy B>"
 ### 运行状态
 
 ```bash
-mihomoctl                         # 无参数即显示完整运行状态
-mihomoctl status                  # 同上
+mihomoctl                         # 常驻面板（类似 top，默认 5s 刷新）
+mihomoctl --interval 2s           # 指定刷新频率
+mihomoctl --once                  # 只输出一次
+mihomoctl status                  # 同上，一次性输出
 ```
+
+常驻面板按键：`q`/`Esc` 退出、`p`/空格 暂停刷新、`r` 立即刷新；底部显示更新时间与刷新间隔。
+
+以面板形式展示（终端宽度足够时两列排布，非终端退化为纯文本）：
+
+| 面板 | 内容 |
+|---|---|
+| 流量 | 实时上传/下载速率、累计流量 |
+| 连接 / 内存 | 活跃连接数、本次上下行总量、内存占用、日志级别 |
+| 入口 | mixed/http/socks/redir/tproxy 端口、allow-lan、bind、TUN 设备与 auto-route |
+| 网络 | 嗅探、TCP 并发、进程匹配模式、出口网卡 |
+| 节点 | 节点数、策略组数、provider 数量与节点总数 |
+| 规则 | 规则条数、规则集数量与条目总数、控制器地址 |
+
+标题行显示版本、模式、TUN 状态、ipv6 与策略组数量。
 
 ### 日志
 
