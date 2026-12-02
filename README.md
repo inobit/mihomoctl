@@ -54,6 +54,27 @@ reload 默认超时 60s（`--timeout` 可调）：超时后不会立刻回滚，
 
 环境变量覆盖：`MIHOMO_SERVER` / `MIHOMO_SECRET` / `MIHOMO_REMOTE` / `MIHOMO_BINARY` / `MIHOMO_HOME` / `MIHOMO_STARTUP_CONFIG`。
 
+### 配置目录与提权
+
+```
+--config-dir  >  MIHOMOCTL_CONFIG_DIR  >  当前身份的家目录（$XDG_CONFIG_HOME 或 ~/.config）
+```
+
+用 `sudo` 时会自动回退到**发起命令的用户**的目录，不会在 `/root` 下再生成一套配置；
+创建的文件与软链属主也会改回该用户（后续普通用户可直接读写自己的配置），需要真的用 root 的目录与属主时加 `--root`。
+
+推荐只提权接管这一步（装配与生效都用普通用户）：
+
+```bash
+mihomoctl config apply                        # 用户身份完成装配与生效
+sudo mihomoctl config adopt --run             # 只提权接管启动配置
+```
+
+Windows：gsudo（本人为管理员）会沿用当前用户的环境，通常无需额外参数；用 `runas` 或管理员账号切换时
+`%USERPROFILE%` 会变，用 `--config-dir` 指定即可。另外 `mihomo` 自身优先用
+`%USERPROFILE%\.config\mihomo`，不存在时才回退 `XDG_CONFIG_HOME`，两边不一致时请在 `local.yaml` 里
+显式写 `x-mihomoctl.home/config`。
+
 ### 启动方式（bin / home / config）
 
 `apply`、`link`、`rollback` 都需要知道 mihomo 的启动方式，顺序为：

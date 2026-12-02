@@ -1,7 +1,9 @@
 package configctl
 
 import (
+	"fmt"
 	"os"
+	"os/user"
 	"testing"
 )
 
@@ -64,5 +66,56 @@ func TestLoadLocalMissing(t *testing.T) {
 	}
 	if l == nil || l.Exists {
 		t.Fatal("缺失时不应自动 init")
+	}
+}
+
+// sudo 提权时回退到发起命令用户的目录；--root 反向。
+func TestConfigDirSudoFallback(t *testing.T) {
+	origEuid, origLookup := geteuid, lookupUID
+	t.Cleanup(func() { geteuid, lookupUID = origEuid, origLookup })
+	t.Cleanup(func() { overrideDir = ""; rootMode = false })
+
+	t.Setenv("MIHOMOCTL_CONFIG_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("SUDO_USER", "alice")
+	overrideDir, rootMode = "", false
+
+	geteuid = func() int { return 0 }
+	lookupUID = func(name string) (*user.User, error) {
+		if name != "alice" {
+			return nil, fmt.Errorf("unknown user %s", name)
+		}
+		return &user.User{Username: "alice", HomeDir: "/home/alice"}, nil
+	}
+
+	if got, want := ConfigDir(), "/home/alice/.config/mihomoctl"; got != want {
+		t.Fatalf("ConfigDir() = %q, want %q", got, want)
+	}
+
+	// --root：真的用 root 自己的目录
+	SetRootMode(true)
+	t.Setenv("HOME", "/root")
+	if got := ConfigDir(); got != "/root/.config/mihomoctl" {
+		t.Fatalf("--root 应使用 root 目录，实际 %q", got)
+	}
+	SetRootMode(false)
+}
+
+// 显式目录优先于 sudo 回退。
+func TestConfigDirExplicitWins(t *testing.T) {
+	origEuid := geteuid
+	t.Cleanup(func() { geteuid = origEuid; overrideDir = "" })
+	geteuid = func() int { return 0 }
+	t.Setenv("SUDO_USER", "alice")
+
+	SetConfigDir("/opt/mihomoctl")
+	if got := ConfigDir(); got != "/opt/mihomoctl" {
+		t.Fatalf("--config-dir 应优先，实际 %q", got)
+	}
+
+	overrideDir = ""
+	t.Setenv("MIHOMOCTL_CONFIG_DIR", "/srv/mihomoctl")
+	if got := ConfigDir(); got != "/srv/mihomoctl" {
+		t.Fatalf("环境变量应生效，实际 %q", got)
 	}
 }

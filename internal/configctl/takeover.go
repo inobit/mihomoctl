@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 )
 
@@ -145,7 +146,24 @@ func linkAtomic(target, path string) error {
 		os.Remove(tmp)
 		return err
 	}
+	adoptSymlinkOwnership(path)
 	return nil
+}
+
+// adoptSymlinkOwnership 在 sudo 下把新建软链的属主改回原用户（Lchown 作用于链接本身）。
+func adoptSymlinkOwnership(path string) {
+	if rootMode || geteuid() != 0 {
+		return
+	}
+	uid, err := strconv.Atoi(os.Getenv("SUDO_UID"))
+	if err != nil {
+		return
+	}
+	gid, err := strconv.Atoi(os.Getenv("SUDO_GID"))
+	if err != nil {
+		return
+	}
+	_ = os.Lchown(path, uid, gid)
 }
 
 func backupName(path string) string {

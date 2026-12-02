@@ -11,7 +11,7 @@ mihomoctl/
 ├── main.go                   # 入口：从 local.yaml 取 server/secret 默认值 + viper + cmd.Execute()
 ├── Makefile                  # 默认当前环境构建；linux/windows 交叉编译到 dist/
 ├── cmd/                      # cobra 命令
-│   ├── root.go               # 根命令（无参=status）+ 全局 flag
+│   ├── root.go               # 根命令（无参=常驻面板）+ 全局 flag（--once/--interval/--config-dir/--root）
 │   ├── help.go               # 根 -h 打印完整命令树（含嵌套子命令与参数）
 │   ├── group.go              # group：交互式策略组 → 节点
 │   ├── config.go             # config init/set/show/adopt/apply/rollback
@@ -53,6 +53,7 @@ mihomoctl/
 - apply 分阶段执行并通过 `OnPhase/OnPhaseDone` 回调输出进度与耗时（`PhaseTiming`）；reload 超时（`--timeout`，默认 60s）不立即回滚，先用 `waitReady` 轮询确认服务是否恢复
 - `build.go` 记录构建时间/来源/订阅地址/local.yaml 指纹：时间窗（`--max-age`，默认 10m）内且 local 未变才复用 runtime，`-f` 强制刷新；`--force-inbound` 才是 PUT /configs?force=true
 - 首次 `config apply` 会交互确认接管（`y/N`），备份原文件后建软链；之后 apply 不再询问；非交互环境需 `--yes`，只想改当前进程用 `--payload-only`
+- 配置目录解析（`config.go:ConfigDir`）：`--config-dir` > `MIHOMOCTL_CONFIG_DIR` > 当前身份家目录；sudo 下默认回退到 `SUDO_USER` 的家目录，`--root` 反向（真用 root 目录与属主）；`writeFileAtomic`/`linkAtomic` 会按 `SUDO_UID/SUDO_GID` 把新建文件、目录、软链的属主改回原用户
 - `config adopt` 只做接管（默认软链，`--link-mode copy` 直接覆盖）：默认打印命令，`--run` 才写入；`MIHOMOCTL_CONFIG_DIR` 可显式指定配置目录（sudo 提权后复用同一套配置）
 - `internal/interact` 负责所有 bubbletea 交互，`selector.go:Update` 处理 `speedTestResultMsg`，日志过滤在 `log.go:logMatches`
 - 提示统一走 `internal/ui`；表格/配置正文不加前缀，`NO_COLOR=1` 可关闭颜色

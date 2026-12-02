@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 
@@ -23,18 +24,57 @@ type Local struct {
 	Doc    *yaml.Node
 }
 
-// ConfigDir 返回 mihomoctl 的配置目录，遵循 XDG 规范。
-// MIHOMOCTL_CONFIG_DIR 可直接指定整个目录，用于 sudo 提权后保持同一套配置。
+// 便于测试替换
+var (
+	geteuid   = os.Geteuid
+	lookupUID = user.Lookup
+)
+
+var (
+	overrideDir string // --config-dir
+	rootMode    bool   // --root：真的用 root 自己的配置目录
+)
+
+// SetConfigDir 设置 --config-dir 指定的目录（优先级最高）。
+func SetConfigDir(dir string) { overrideDir = dir }
+
+// SetRootMode 设置 --root：sudo 下不回退到原用户，而是用 root 自己的目录。
+func SetRootMode(v bool) { rootMode = v }
+
+// ConfigDir 返回 mihomoctl 的配置目录。
+//
+// 优先级：--config-dir > MIHOMOCTL_CONFIG_DIR > 当前身份的家目录。
+// 用 sudo 提权时默认回退到发起命令的用户目录，只改配置不会在 /root 生成第二套；
+// 需要真正用 root 的目录时加 --root。
 func ConfigDir() string {
-	if dir := os.Getenv("MIHOMOCTL_CONFIG_DIR"); dir != "" {
-		return dir
+	dir, _ := resolveConfigDir()
+	return dir
+}
+
+func resolveConfigDir() (string, string) {
+	if overrideDir != "" {
+		return overrideDir, "flag"
 	}
-	dir := os.Getenv("XDG_CONFIG_HOME")
-	if dir == "" {
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, ".config")
+	if v := os.Getenv("MIHOMOCTL_CONFIG_DIR"); v != "" {
+		return v, "env"
 	}
-	return filepath.Join(dir, "mihomoctl")
+	if !rootMode && geteuid() == 0 {
+		if su := os.Getenv("SUDO_USER"); su != "" && su != "root" {
+			if u, err := lookupUID(su); err == nil && u.HomeDir != "" {
+				return filepath.Join(xdgBase(u.HomeDir), "mihomoctl"), "sudo"
+			}
+		}
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(xdgBase(home), "mihomoctl"), "home"
+}
+
+// xdgBase 返回 <home>/.config，或用户显式设置的 XDG_CONFIG_HOME。
+func xdgBase(home string) string {
+	if v := os.Getenv("XDG_CONFIG_HOME"); v != "" && filepath.Dir(v) != "/root" {
+		return v
+	}
+	return filepath.Join(home, ".config")
 }
 
 // LocalPath 返回本地配置片段路径。

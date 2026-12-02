@@ -395,15 +395,16 @@ func printApplyResult(res *configctl.ApplyResult, applyErr error) {
 func printLinkFailure(plan *configctl.TakeoverPlan, base, mode string) {
 	stopSpinner()
 	ui.Error("接管 %s 失败：需要写入权限", plan.Target)
-	fmt.Println("  1) 提权重跑（复用时间窗内的 runtime，不重复下载）:")
-	fmt.Println("      " + sudoCommand(base))
+	fmt.Println("  1) 只提权接管（配置已生效，无需重新装配）:")
+	fmt.Println("      " + sudoCommand("config adopt"))
 	if mode != "copy" {
 		fmt.Println("  2) 改用复制方式写入原配置文件（保持原文件名，需对目标文件有写权限）:")
 		fmt.Println("      mihomoctl " + base + " --link-mode copy")
 	}
 }
 
-// sudoCommand 生成提权命令：显式带上配置目录，避免 sudo 后 HOME 变化找不到配置。
+// sudoCommand 生成提权命令：只提权接管这一步，并显式带上配置目录，
+// 避免 sudo 后 HOME 变化导致配置写到 /root。
 func sudoCommand(base string) string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -413,7 +414,7 @@ func sudoCommand(base string) string {
 	if strings.HasPrefix(base, "config adopt") {
 		extra = "--run"
 	}
-	return fmt.Sprintf("sudo env MIHOMOCTL_CONFIG_DIR=%s %s %s %s", configctl.ConfigDir(), exe, base, extra)
+	return fmt.Sprintf("sudo %s %s %s", exe, base, extra)
 }
 
 // confirmTakeover 返回接管确认回调；非交互终端下需要 --yes 才会自动同意。

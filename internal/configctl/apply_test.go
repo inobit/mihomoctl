@@ -10,10 +10,19 @@ import (
 	"testing"
 )
 
+// stubTarget 让 pre-check 通过而不依赖宿主机的 mihomo 安装。
+func stubTarget(t *testing.T) {
+	t.Helper()
+	t.Setenv("MIHOMOCTL_NO_PROBE", "1")
+	t.Setenv("MIHOMO_BINARY", "/bin/true")
+	t.Setenv("MIHOMO_HOME", t.TempDir())
+}
+
 func TestApplyWithoutSources(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("MIHOMO_REMOTE", "")
 	t.Setenv("MIHOMO_STARTUP_CONFIG", RuntimePath())
+	stubTarget(t)
 
 	_, err := Apply(ApplyOptions{})
 	if err == nil || !strings.Contains(err.Error(), "既没有 local.yaml 也没有 remote") {
@@ -26,6 +35,7 @@ func TestApplyWithoutManagedStartupConfigWarns(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("MIHOMO_STARTUP_CONFIG", filepath.Join(dir, "user-config.yaml"))
+	stubTarget(t)
 
 	// 没有 local/remote 时依然先报无来源，不会误写启动配置。
 	_, err := Apply(ApplyOptions{})
