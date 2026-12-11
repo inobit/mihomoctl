@@ -33,7 +33,6 @@ var remoteIgnoredKeys = map[string]bool{
 	"skip-auth-prefixes":               true,
 	"lan-allowed-ips":                  true,
 	"lan-disallowed-ips":               true,
-	"listeners":                        true,
 	"tunnels":                          true,
 }
 

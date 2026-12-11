@@ -43,6 +43,36 @@ dns:
 	}
 }
 
+func TestBuildRuntimeKeepsRemoteListeners(t *testing.T) {
+	remote := []byte(`proxies:
+  - name: node1
+    type: direct
+listeners:
+  - name: us1
+    type: mixed
+    port: 7891
+    listen: 127.0.0.1
+    proxy: node1
+tunnels:
+  - network: tcp
+    address: 127.0.0.1:8080
+    target: example.com:80
+`)
+	out, err := BuildRuntime(nil, remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	for _, want := range []string{"listeners:", "name: us1", "port: 7891", "proxy: node1"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("runtime 缺少 %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "tunnels:") {
+		t.Errorf("runtime 不应包含 tunnels:\n%s", s)
+	}
+}
+
 func TestBuildRuntimeLocalOnly(t *testing.T) {
 	local := []byte("x-mihomoctl:\n  remote: https://example.invalid/sub\nmixed-port: 7890\n")
 	out, err := BuildRuntime(local, nil)
