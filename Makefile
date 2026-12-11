@@ -1,6 +1,6 @@
 BINARY := mihomoctl
 DIST := dist
-VERSION ?= dev
+VERSION ?= $(shell git describe --tags --exact-match 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/inobit/mihomoctl/cmd.version=$(VERSION)
 
 .DEFAULT_GOAL := build
