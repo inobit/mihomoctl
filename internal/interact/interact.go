@@ -4,12 +4,25 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/inobit/mihomoctl/internal/client"
 	"github.com/inobit/mihomoctl/internal/model"
 	"github.com/inobit/mihomoctl/internal/ui"
 )
+
+// searchText 从按键字符中提取可直接写入搜索框的部分。
+// 不用 KeyMsg.String()：Alt 组合键会带 "alt+" 前缀，Windows 下按 Alt 还会产生 NUL 字符。
+func searchText(runes []rune) string {
+	var b strings.Builder
+	for _, r := range runes {
+		if unicode.IsPrint(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
 
 func Run(c *client.Client) error {
 	groups, err := c.GetGroups()

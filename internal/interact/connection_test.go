@@ -134,6 +134,37 @@ func TestConnectionSearchCoversAllPages(t *testing.T) {
 	}
 }
 
+// Alt+Tab 切窗口时 Windows 会把 Alt 的 NUL 字符按 KeyRunes 送进来，
+// 不能把 "alt+…" 写进搜索框；AltGr 产生的可打印字符仍应写入。
+func TestSearchIgnoresAltCtrlKeys(t *testing.T) {
+	altTab := []tea.KeyMsg{
+		{Type: tea.KeyRunes, Runes: []rune{0}, Alt: true},
+		{Type: tea.KeyTab, Alt: true},
+	}
+
+	m := &connectionModel{groups: map[string]model.GroupInfo{}, conns: []model.ConnectionItem{sampleConn()}}
+	m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+	for _, k := range altTab {
+		m.handleKey(k)
+	}
+	if !m.editing || m.query != "" {
+		t.Fatalf("Alt 组合键不应写入搜索: editing=%v query=%q", m.editing, m.query)
+	}
+	m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'@'}, Alt: true})
+	if m.query != "@" {
+		t.Fatalf("AltGr 字符应写入搜索: %q", m.query)
+	}
+
+	lm := &logModel{follow: true}
+	lm.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+	for _, k := range altTab {
+		lm.handleKey(k)
+	}
+	if !lm.editing || lm.query != "" {
+		t.Fatalf("日志页 Alt 组合键不应写入搜索: editing=%v query=%q", lm.editing, lm.query)
+	}
+}
+
 func itoa(i int) string {
 	if i == 0 {
 		return "0"

@@ -130,7 +130,7 @@ func (m *connectionModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// 一次收到多个字符时（粘贴或快速输入），首个字符是 "/" 也要进入搜索。
 	if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 && msg.Runes[0] == '/' {
 		m.editing = true
-		m.query += string(msg.Runes[1:])
+		m.query += searchText(msg.Runes[1:])
 		m.resetCursor()
 		return m, nil
 	}
@@ -226,8 +226,10 @@ func (m *connectionModel) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if msg.Type == tea.KeyRunes {
-		m.query += msg.String()
-		m.resetCursor()
+		if s := searchText(msg.Runes); s != "" {
+			m.query += s
+			m.resetCursor()
+		}
 	}
 	return m, nil
 }
